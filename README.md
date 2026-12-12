@@ -137,18 +137,3 @@ tests/                      unit tests, mocked HTTP, infra cross-file checks
   sim/                      simulated cluster (Prometheus, Loki, Jaeger, Alertmanager, K8s API) for make sim
 ```
 
-## Roadmap
-
-- [x] Phase 0 · setup guide, Gemini tool-call smoke test
-- [ ] Phase 1 · `make cluster` + `make verify` pass on your machine
-- [ ] Phase 2 · fault library (15 faults), inject / wait / clean up: written, `make faults-check` to pass
-- [ ] Phase 3 · read-only tools, B0 + B1 baselines, `make eval` (resume-ready gate): written, needs a real run
-- [ ] Phase 4 · orchestrator + specialists + critic, pre-filter, ablations: written, needs real runs
-- [ ] Phase 5 · approval gate + executor, injection faults, agent tracing, GKE: written, needs real runs
-- [ ] Phase 6 · README results table, write-up, demo video
-
-## Results
-
-<!-- results:start -->
-_No results yet: `make eval` fills this in._
-<!-- results:end -->
