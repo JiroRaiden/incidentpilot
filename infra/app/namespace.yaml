@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: boutique
+  labels:
+    incidentpilot/role: target-app
+  annotations:
+    # The only namespace Chaos Mesh may inject faults into
+    # (enableFilterNamespace in infra/chaos-mesh.values.yaml).
+    chaos-mesh.org/inject: enabled

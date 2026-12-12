@@ -1,0 +1,21 @@
+# Long-lived tokens for the deployed service and executor job (short-lived
+# `kubectl create token` tokens would expire under a running Cloud Run service).
+# scripts/gke-up.sh turns each into a kubeconfig and stores it in Secret Manager.
+# Rotate by deleting the Secret and re-running the script.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: incidentpilot-reader-token
+  namespace: incidentpilot
+  annotations:
+    kubernetes.io/service-account.name: incidentpilot-reader
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: incidentpilot-executor-token
+  namespace: incidentpilot
+  annotations:
+    kubernetes.io/service-account.name: incidentpilot-executor
+type: kubernetes.io/service-account-token

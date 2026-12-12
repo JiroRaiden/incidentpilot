@@ -1,0 +1,26 @@
+id: redis-cart-hang
+title: redis-cart stops answering (CLIENT PAUSE)
+description: >
+  Redis is told to pause all clients for 15 minutes. The pod stays Running and
+  Ready (the TCP probes still pass) and nothing restarts, but every cart call
+  hangs until the client times out. Only cartservice's logs (timeouts talking
+  to Redis) point at the real cause. Cleanup restarts the Redis pod.
+label:
+  root_cause_service: redis-cart
+  fault_type: dependency_hang
+  acceptable_actions:
+    - {type: restart_deployment, target: redis-cart}
+difficulty: hard
+inject:
+  - type: exec
+    deployment: redis-cart
+    container: redis
+    command: [redis-cli, CLIENT, PAUSE, "900000", ALL]
+    restart_on_cleanup: true
+symptoms:
+  timeout: 3m
+  all:
+    - promql: >-
+        incidentpilot:service_error_ratio:rate1m{service_name="frontend"} > 0.2
+        or incidentpilot:service_latency_p95_ms:rate1m{service_name="frontend"} > 2000
+      description: frontend failing (> 20%) or slow (p95 > 2 s)

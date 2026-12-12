@@ -1,0 +1,8 @@
+# Held-out test faults: chosen by incidentpilot/evaluation/splits.py (seed 20261125),
+# one per category. Don't tune prompts on runs of these faults.
+# Every fault not listed here is a dev fault.
+test:
+- paymentservice-network-delay
+- paymentservice-oom
+- recommendation-cpu-stress
+- redis-cart-down

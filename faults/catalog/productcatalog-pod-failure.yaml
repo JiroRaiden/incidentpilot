@@ -1,0 +1,30 @@
+id: productcatalog-pod-failure
+title: productcatalogservice pod unavailable
+description: >
+  Chaos Mesh swaps the container for a pause image, so the pod stays scheduled
+  but stops serving and turns not-ready. Every page needs the catalog, so the
+  frontend fails broadly. Evidence: pod not ready, frontend errors naming the
+  catalog, no catalog spans.
+label:
+  root_cause_service: productcatalogservice
+  fault_type: pod_failure
+  acceptable_actions:
+    - {type: restart_deployment, target: productcatalogservice}
+difficulty: easy
+inject:
+  - type: chaos
+    kind: PodChaos
+    spec:
+      action: pod-failure
+      mode: all
+      selector:
+        labelSelectors:
+          app: productcatalogservice
+      duration: 15m
+symptoms:
+  timeout: 3m
+  all:
+    - promql: kube_pod_status_ready{namespace="boutique", pod=~"productcatalogservice-.*", condition="true"} == 0
+      description: catalog pod not ready
+    - promql: incidentpilot:service_error_ratio:rate1m{service_name="frontend"} > 0.2
+      description: frontend error ratio above 20%

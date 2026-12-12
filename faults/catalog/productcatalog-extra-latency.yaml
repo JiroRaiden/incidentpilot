@@ -1,0 +1,22 @@
+id: productcatalog-extra-latency
+title: productcatalogservice slowed by a config flag
+description: >
+  Sets the catalog's built-in EXTRA_LATENCY=2s, so every catalog call sleeps
+  2 s inside the server. Unlike a network delay, the catalog's own server spans
+  are slow, which is the evidence that tells the two apart.
+label:
+  root_cause_service: productcatalogservice
+  fault_type: misconfiguration
+  acceptable_actions:
+    - {type: rollback_deployment, target: productcatalogservice}
+difficulty: medium
+inject:
+  - type: set_env
+    deployment: productcatalogservice
+    env:
+      EXTRA_LATENCY: 2s
+symptoms:
+  timeout: 3m
+  all:
+    - promql: incidentpilot:service_latency_p95_ms:rate1m{service_name="productcatalogservice"} > 1500
+      description: catalog p95 above 1.5 s

@@ -1,0 +1,30 @@
+# Chaos Mesh: injects the pod, network and stress faults.
+# Release name: chaos-mesh, namespace: chaos-mesh.
+
+controllerManager:
+  replicaCount: 1                 # default 3 (HA); one is plenty on a laptop
+  # Safety: chaos may only target pods in namespaces annotated
+  # chaos-mesh.org/inject=enabled. Only `boutique` has that annotation
+  # (infra/app/namespace.yaml), so a bad fault file can't hit Prometheus,
+  # Loki or Chaos Mesh itself.
+  enableFilterNamespace: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
+  podChaos:
+    podFailure:
+      # The chart default (gcr.io/google-containers/pause:latest) points at the
+      # retired gcr.io/google-containers registry. Use the current pause image.
+      pauseImage: registry.k8s.io/pause:3.10
+
+chaosDaemon:
+  # kind nodes run containerd, not Docker (per the Chaos Mesh docs for kind).
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+
+dashboard:
+  create: false                   # use kubectl/YAML; saves ~200 MB
+
+dnsServer:
+  create: false                   # only needed for DNSChaos, which we don't use

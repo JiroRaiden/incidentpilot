@@ -1,0 +1,23 @@
+id: redis-cart-down
+title: redis-cart scaled to zero
+description: >
+  The cart's Redis is gone. cartservice is still running but every cart call
+  fails, and since the home page shows the cart, most pages fail. Evidence:
+  redis-cart has 0 replicas after a recent scale event; cartservice logs show
+  Redis connection errors. cartservice emits no traces, so the trail goes
+  frontend -> cart (logs) -> redis (cluster state).
+label:
+  root_cause_service: redis-cart
+  fault_type: dependency_unavailable
+  acceptable_actions:
+    - {type: scale_deployment, target: redis-cart}
+difficulty: easy
+inject:
+  - type: scale
+    deployment: redis-cart
+    replicas: 0
+symptoms:
+  timeout: 3m
+  all:
+    - promql: incidentpilot:service_error_ratio:rate1m{service_name="frontend"} > 0.2
+      description: frontend error ratio above 20%

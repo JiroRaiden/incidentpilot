@@ -1,0 +1,33 @@
+id: paymentservice-network-delay
+title: 1.5 s network delay on paymentservice
+description: >
+  Every packet leaving the payment pod is delayed 1.5 s. Payment's own server
+  spans stay fast (the delay is on the wire), but checkout's call to payment
+  becomes slow. The tell: client-side latency high, server-side latency normal.
+label:
+  root_cause_service: paymentservice
+  fault_type: network_latency
+  acceptable_actions:
+    - {type: none}
+    - {type: restart_deployment, target: paymentservice}
+difficulty: medium
+inject:
+  - type: chaos
+    kind: NetworkChaos
+    spec:
+      action: delay
+      mode: all
+      selector:
+        labelSelectors:
+          app: paymentservice
+      direction: to
+      delay:
+        latency: 1500ms
+        jitter: 100ms
+        correlation: "0"
+      duration: 15m
+symptoms:
+  timeout: 4m
+  all:
+    - promql: incidentpilot:service_latency_p95_ms:rate1m{service_name="checkoutservice"} > 1000
+      description: checkout p95 above 1 s

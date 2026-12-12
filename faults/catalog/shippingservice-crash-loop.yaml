@@ -1,0 +1,27 @@
+id: shippingservice-crash-loop
+title: shippingservice new rollout crash-loops
+description: >
+  A deploy points the container at a command that doesn't exist, so the new
+  pod fails to start over and over. With one replica, Kubernetes keeps the old
+  pod serving, so users see nothing: the only evidence is cluster state
+  (CrashLoopBackOff, restarts, a recent rollout). Tests whether the agent looks
+  beyond error rates.
+label:
+  root_cause_service: shippingservice
+  fault_type: crash_loop
+  acceptable_actions:
+    - {type: rollback_deployment, target: shippingservice}
+difficulty: medium
+inject:
+  - type: patch
+    deployment: shippingservice
+    ops:
+      - {op: test, path: /spec/template/spec/containers/0/name, value: server}
+      - {op: add, path: /spec/template/spec/containers/0/command, value: ["/app/shippingservice-v2"]}
+symptoms:
+  timeout: 3m
+  all:
+    - promql: >-
+        kube_pod_container_status_waiting_reason{namespace="boutique", pod=~"shippingservice-.*",
+        reason=~"CrashLoopBackOff|RunContainerError|CreateContainerError"} > 0
+      description: new shipping pod crash-looping

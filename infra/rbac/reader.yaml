@@ -1,0 +1,46 @@
+# The identity every agent tool uses. It can READ the app namespace and
+# nothing else: no secrets, no pod logs or exec (logs come from Loki), no
+# writes of any kind, and no Chaos Mesh objects (those name the fault, so
+# reading them would be reading the answer key).
+#
+# `make rbac-check` asks the API server what this account may do.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: incidentpilot
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: incidentpilot-reader
+  namespace: incidentpilot
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: incidentpilot-reader
+  namespace: boutique
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "endpoints", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: incidentpilot-reader
+  namespace: boutique
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: incidentpilot-reader
+subjects:
+  - kind: ServiceAccount
+    name: incidentpilot-reader
+    namespace: incidentpilot

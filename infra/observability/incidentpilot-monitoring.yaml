@@ -1,0 +1,112 @@
+# Prometheus wiring for IncidentPilot's own signals.
+# Applied after kube-prometheus-stack (it needs the monitoring.coreos.com CRDs).
+
+# Scrape the collector's spanmetrics endpoint.
+# A PodMonitor (not a ServiceMonitor) because the collector chart creates more
+# than one Service for the same pod; a ServiceMonitor matching both would
+# scrape every series twice and double all rates.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: otel-collector-spanmetrics
+  namespace: observability
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+      app.kubernetes.io/instance: otel-collector
+  podMetricsEndpoints:
+    - port: spanmetrics
+      interval: 15s
+---
+# Recording rules: one precomputed series per service, so tools and alerts use
+# short, cheap queries instead of re-deriving rates every time.
+#
+# Only SERVER spans are counted: each request is counted once, by the service
+# that handled it (CLIENT spans would count it again in the caller).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: incidentpilot
+  namespace: observability
+spec:
+  groups:
+    - name: incidentpilot.red
+      interval: 15s
+      rules:
+        - record: incidentpilot:service_requests:rate1m
+          expr: |
+            sum by (service_name) (
+              rate(traces_span_metrics_calls_total{span_kind="SPAN_KIND_SERVER"}[1m])
+            )
+        - record: incidentpilot:service_errors:rate1m
+          # `or ... * 0` gives a 0 series for services with no errors at all;
+          # without it the error ratio below would be missing, not zero.
+          expr: |
+            sum by (service_name) (
+              rate(traces_span_metrics_calls_total{span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_ERROR"}[1m])
+            )
+            or
+            incidentpilot:service_requests:rate1m * 0
+        - record: incidentpilot:service_error_ratio:rate1m
+          expr: |
+            incidentpilot:service_errors:rate1m
+            / on (service_name)
+            (incidentpilot:service_requests:rate1m > 0)
+        - record: incidentpilot:service_latency_p95_ms:rate1m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (service_name, le) (
+                rate(traces_span_metrics_duration_milliseconds_bucket{span_kind="SPAN_KIND_SERVER"}[1m])
+              )
+            )
+
+    # Alerts that start an investigation (Phase 3 wires Alertmanager to the
+    # agent). Thresholds are first guesses: tune them on the healthy baseline,
+    # and record the final values in docs/design.md.
+    - name: incidentpilot.alerts
+      rules:
+        - alert: ServiceHighErrorRate
+          expr: incidentpilot:service_error_ratio:rate1m > 0.05
+          for: 1m
+          labels:
+            severity: warning
+            source: incidentpilot
+          annotations:
+            summary: "{{ $labels.service_name }} error ratio {{ $value | humanizePercentage }}"
+        - alert: ServiceHighLatency
+          expr: incidentpilot:service_latency_p95_ms:rate1m > 1000
+          for: 2m
+          labels:
+            severity: warning
+            source: incidentpilot
+          annotations:
+            summary: "{{ $labels.service_name }} p95 latency {{ $value | humanize }} ms"
+        - alert: BoutiquePodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="boutique"}[5m]) > 0
+          labels:
+            severity: warning
+            source: incidentpilot
+          annotations:
+            summary: "{{ $labels.pod }} restarted {{ $value | humanize }} times in 5m"
+        # Stalled rollouts (bad image, crash loop, broken probe) never raise
+        # the error rate: the old pod keeps serving. These two make sure every
+        # fault in the library still produces an alert.
+        - alert: BoutiqueContainerWaiting
+          expr: kube_pod_container_status_waiting_reason{namespace="boutique", reason!="ContainerCreating"} > 0
+          for: 1m
+          labels:
+            severity: warning
+            source: incidentpilot
+          annotations:
+            summary: "{{ $labels.pod }} waiting: {{ $labels.reason }}"
+        - alert: BoutiquePodNotReady
+          expr: |
+            (time() - kube_pod_start_time{namespace="boutique"} > 120)
+            and on (pod) (kube_pod_status_ready{namespace="boutique", condition="false"} == 1)
+          for: 1m
+          labels:
+            severity: warning
+            source: incidentpilot
+          annotations:
+            summary: "{{ $labels.pod }} running for over 2 minutes but not ready"

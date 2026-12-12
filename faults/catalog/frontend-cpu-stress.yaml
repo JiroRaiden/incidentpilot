@@ -1,0 +1,33 @@
+id: frontend-cpu-stress
+title: CPU stress on frontend
+description: >
+  Same as recommendation-cpu-stress but on the frontend, which every request
+  passes through: the whole shop gets slower while every backend looks fine.
+label:
+  root_cause_service: frontend
+  fault_type: cpu_exhaustion
+  acceptable_actions:
+    - {type: restart_deployment, target: frontend}
+    - {type: scale_deployment, target: frontend}
+difficulty: medium
+inject:
+  - type: chaos
+    kind: StressChaos
+    spec:
+      mode: all
+      selector:
+        labelSelectors:
+          app: frontend
+      stressors:
+        cpu:
+          workers: 2
+          load: 100
+      duration: 15m
+symptoms:
+  timeout: 3m
+  all:
+    - promql: >-
+        sum(rate(container_cpu_cfs_throttled_periods_total{namespace="boutique", pod=~"frontend-.*", container!=""}[1m]))
+        / sum(rate(container_cpu_cfs_periods_total{namespace="boutique", pod=~"frontend-.*", container!=""}[1m]))
+        > 0.5
+      description: frontend CPU throttled in over half of periods

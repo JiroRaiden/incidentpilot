@@ -1,0 +1,84 @@
+# OpenTelemetry Collector (contrib build) as a single gateway Deployment.
+# Release name: otel-collector, namespace: observability
+#   -> service otel-collector:4317 (OTLP gRPC in)
+#
+# What it does:
+#   traces in (OTLP) --+--> Jaeger                       (to look at one request)
+#                      +--> spanmetrics connector --> :8889 --> Prometheus
+#
+# Online Boutique exposes no Prometheus metrics of its own. The spanmetrics
+# connector counts every span by service and status, which gives per-service
+# request rate, error rate and latency histograms ("RED" metrics) for free.
+#
+# Exported series (scraped via the PodMonitor in incidentpilot-monitoring.yaml):
+#   traces_span_metrics_calls_total{service_name, span_name, span_kind, status_code}
+#   traces_span_metrics_duration_milliseconds_bucket{..., le}
+#
+# Component names: the collector renamed the `otlp` exporter to `otlp_grpc`
+# (this chart version rewrites the old name and warns, so we use the new one).
+# `spanmetrics` is being renamed to `span_metrics`; the old name still works,
+# and the chart doesn't rewrite it, so switch when you bump the chart.
+
+mode: deployment
+fullnameOverride: otel-collector
+
+image:
+  repository: otel/opentelemetry-collector-contrib
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi     # memory_limiter keeps the process under 80% of this
+
+ports:
+  # Only OTLP is used; close the default Jaeger/Zipkin ingest ports.
+  jaeger-compact:
+    enabled: false
+  jaeger-thrift:
+    enabled: false
+  jaeger-grpc:
+    enabled: false
+  zipkin:
+    enabled: false
+  spanmetrics:
+    enabled: true
+    containerPort: 8889
+    servicePort: 8889
+    protocol: TCP
+
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+
+  connectors:
+    spanmetrics:
+      namespace: traces.span.metrics
+      histogram:
+        unit: ms                         # pinned: the default changes to `s` soon
+        explicit:
+          buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2500ms, 5s, 10s]
+      metrics_flush_interval: 15s
+
+  exporters:
+    otlp_grpc/jaeger:
+      endpoint: jaeger.observability.svc.cluster.local:4317
+      tls:
+        insecure: true
+    prometheus:
+      endpoint: ${env:MY_POD_IP}:8889
+
+  service:
+    pipelines:
+      logs: null
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [otlp_grpc/jaeger, spanmetrics]
+      metrics:
+        receivers: [spanmetrics]
+        processors: [memory_limiter, batch]
+        exporters: [prometheus]

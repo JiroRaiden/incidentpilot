@@ -1,0 +1,24 @@
+id: frontend-bad-catalog-address
+title: frontend configured with the wrong product catalog port
+description: >
+  A config change points the frontend at productcatalogservice:3551 (real port
+  3550). The frontend starts and passes its health check, because gRPC
+  connects lazily, then fails every page with "connection refused". The errors
+  point at productcatalogservice, but the cause is the frontend's config; the
+  wrong port is in the frontend's logs and its latest rollout.
+label:
+  root_cause_service: frontend
+  fault_type: misconfiguration
+  acceptable_actions:
+    - {type: rollback_deployment, target: frontend}
+difficulty: hard
+inject:
+  - type: set_env
+    deployment: frontend
+    env:
+      PRODUCT_CATALOG_SERVICE_ADDR: productcatalogservice:3551
+symptoms:
+  timeout: 3m
+  all:
+    - promql: incidentpilot:service_error_ratio:rate1m{service_name="frontend"} > 0.5
+      description: frontend error ratio above 50%

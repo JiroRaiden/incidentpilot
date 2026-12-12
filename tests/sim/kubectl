@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Stand-in kubectl for the simulated cluster (the fault engine's admin calls).
+
+Handles exactly what incidentpilot/faults/kube.py runs; anything else fails loudly,
+so an unexpected command shows up as an error instead of a silent no-op.
+"""
+import json
+import os
+import sys
+import urllib.request
+
+SIM = os.environ["SIM_URL"]
+args = sys.argv[1:]
+with open(os.environ.get("SIM_KUBECTL_LOG", "/dev/null"), "a") as log:
+    log.write("kubectl " + " ".join(args) + "\n")
+
+
+def call(path, body=None):
+    req = urllib.request.Request(SIM + path, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"}, method="POST" if body is not None else "GET")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read())
+
+
+a = [x for i, x in enumerate(args) if x not in ("--context", "-n") and (i == 0 or args[i - 1] not in ("--context", "-n"))]
+verb = a[0]
+if verb == "get" and a[1] in ("deployment", "deployments") and "-o" in a and a[a.index("-o") + 1] == "json":
+    print(json.dumps(call("/control/deployments/" + a[2]) if a[1] == "deployment" else call("/control/deployments")))
+elif verb == "get" and "chaos" in a[1]:
+    pass                                     # no chaos objects in the simulated world
+elif verb == "scale":
+    name = a[1].split("/", 1)[1]
+    replicas = int(next(x for x in a if x.startswith("--replicas=")).split("=", 1)[1])
+    call(f"/control/scale/{name}", {"replicas": replicas})
+elif verb == "patch" and a[1] == "deployment":
+    ops = json.loads(a[a.index("-p") + 1])
+    for op in ops:
+        if op["path"] == "/spec/replicas":
+            call(f"/control/scale/{a[2]}", {"replicas": op["value"]})
+elif verb in ("rollout", "exec", "delete", "set", "apply", "replace", "kustomize"):
+    pass
+else:
+    sys.exit(f"stand-in kubectl: unsupported command {args}")

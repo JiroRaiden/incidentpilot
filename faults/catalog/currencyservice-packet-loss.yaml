@@ -1,0 +1,34 @@
+id: currencyservice-packet-loss
+title: 30% packet loss on currencyservice
+description: >
+  30% of packets leaving the currency pod are dropped. TCP retransmits, so most
+  calls succeed slowly and some time out. Every page converts prices, so the
+  frontend slows down and throws occasional errors.
+label:
+  root_cause_service: currencyservice
+  fault_type: network_loss
+  acceptable_actions:
+    - {type: none}
+    - {type: restart_deployment, target: currencyservice}
+difficulty: medium
+inject:
+  - type: chaos
+    kind: NetworkChaos
+    spec:
+      action: loss
+      mode: all
+      selector:
+        labelSelectors:
+          app: currencyservice
+      direction: to
+      loss:
+        loss: "30"
+        correlation: "0"
+      duration: 15m
+symptoms:
+  timeout: 4m
+  all:
+    - promql: >-
+        incidentpilot:service_latency_p95_ms:rate1m{service_name="frontend"} > 1000
+        or incidentpilot:service_error_ratio:rate1m{service_name="frontend"} > 0.05
+      description: frontend slow (p95 > 1 s) or failing (> 5%)

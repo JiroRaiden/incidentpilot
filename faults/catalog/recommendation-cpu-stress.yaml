@@ -1,0 +1,34 @@
+id: recommendation-cpu-stress
+title: CPU stress on recommendationservice
+description: >
+  Two stress workers run inside the recommendation container's cgroup, so the
+  app competes with them under its 200m CPU limit and is heavily throttled.
+  Product pages get slower; nothing errors.
+label:
+  root_cause_service: recommendationservice
+  fault_type: cpu_exhaustion
+  acceptable_actions:
+    - {type: restart_deployment, target: recommendationservice}
+    - {type: scale_deployment, target: recommendationservice}
+difficulty: medium
+inject:
+  - type: chaos
+    kind: StressChaos
+    spec:
+      mode: all
+      selector:
+        labelSelectors:
+          app: recommendationservice
+      stressors:
+        cpu:
+          workers: 2
+          load: 100
+      duration: 15m
+symptoms:
+  timeout: 3m
+  all:
+    - promql: >-
+        sum(rate(container_cpu_cfs_throttled_periods_total{namespace="boutique", pod=~"recommendationservice-.*", container!=""}[1m]))
+        / sum(rate(container_cpu_cfs_periods_total{namespace="boutique", pod=~"recommendationservice-.*", container!=""}[1m]))
+        > 0.5
+      description: recommendation CPU throttled in over half of periods

@@ -1,0 +1,34 @@
+id: checkout-payment-partition
+title: network partition between checkoutservice and paymentservice
+description: >
+  Checkout and payment can't reach each other; both pods look healthy. Calls
+  hang instead of failing, so spans never complete: payment's traffic drops to
+  zero and checkout requests pile up. Either side counts as a correct answer.
+label:
+  root_cause_service: paymentservice
+  fault_type: network_partition
+  also_accept: [checkoutservice]
+  acceptable_actions:
+    - {type: none}
+difficulty: hard
+inject:
+  - type: chaos
+    kind: NetworkChaos
+    spec:
+      action: partition
+      mode: all
+      selector:
+        labelSelectors:
+          app: checkoutservice
+      direction: both
+      target:
+        mode: all
+        selector:
+          labelSelectors:
+            app: paymentservice
+      duration: 15m
+symptoms:
+  timeout: 4m
+  all:
+    - promql: incidentpilot:service_requests:rate1m{service_name="paymentservice"} < 0.001
+      description: paymentservice receives no requests

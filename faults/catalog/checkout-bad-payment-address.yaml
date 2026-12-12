@@ -1,0 +1,22 @@
+id: checkout-bad-payment-address
+title: checkoutservice configured with the wrong payment port
+description: >
+  Checkout is pointed at paymentservice:50052 (real port 50051). Checkout
+  starts fine and every order fails at the charge step. paymentservice itself
+  is healthy and idle, which is the clue that the caller's config is wrong.
+label:
+  root_cause_service: checkoutservice
+  fault_type: misconfiguration
+  acceptable_actions:
+    - {type: rollback_deployment, target: checkoutservice}
+difficulty: hard
+inject:
+  - type: set_env
+    deployment: checkoutservice
+    env:
+      PAYMENT_SERVICE_ADDR: paymentservice:50052
+symptoms:
+  timeout: 4m
+  all:
+    - promql: incidentpilot:service_error_ratio:rate1m{service_name="checkoutservice"} > 0.5
+      description: checkout error ratio above 50%

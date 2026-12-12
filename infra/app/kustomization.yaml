@@ -1,0 +1,143 @@
+# Online Boutique for IncidentPilot.
+#
+# Base: the vendored v0.10.7 release manifests (all 10 services + Redis + load
+# generator). All services are kept on purpose; see docs/design.md (D1).
+#
+# Patches:
+#   - send traces from the 7 services that support OpenTelemetry to our
+#     collector (cartservice, shippingservice and adservice don't emit spans;
+#     agents rely on their metrics and logs instead)
+#   - drop the LoadBalancer service: kind has no load balancer, so it would
+#     sit in <pending> forever. Use `make forward` for http://localhost:8080
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: boutique
+resources:
+  - namespace.yaml
+  - upstream/kubernetes-manifests.yaml
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: frontend-external
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: frontend
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: ENABLE_TRACING
+                    value: "1"
+                  - name: COLLECTOR_SERVICE_ADDR
+                    value: "otel-collector.observability.svc.cluster.local:4317"
+                  - name: OTEL_SERVICE_NAME
+                    value: "frontend"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: checkoutservice
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: ENABLE_TRACING
+                    value: "1"
+                  - name: COLLECTOR_SERVICE_ADDR
+                    value: "otel-collector.observability.svc.cluster.local:4317"
+                  - name: OTEL_SERVICE_NAME
+                    value: "checkoutservice"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: currencyservice
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: ENABLE_TRACING
+                    value: "1"
+                  - name: COLLECTOR_SERVICE_ADDR
+                    value: "otel-collector.observability.svc.cluster.local:4317"
+                  - name: OTEL_SERVICE_NAME
+                    value: "currencyservice"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: emailservice
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: ENABLE_TRACING
+                    value: "1"
+                  - name: COLLECTOR_SERVICE_ADDR
+                    value: "otel-collector.observability.svc.cluster.local:4317"
+                  - name: OTEL_SERVICE_NAME
+                    value: "emailservice"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: paymentservice
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: ENABLE_TRACING
+                    value: "1"
+                  - name: COLLECTOR_SERVICE_ADDR
+                    value: "otel-collector.observability.svc.cluster.local:4317"
+                  - name: OTEL_SERVICE_NAME
+                    value: "paymentservice"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: productcatalogservice
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: ENABLE_TRACING
+                    value: "1"
+                  - name: COLLECTOR_SERVICE_ADDR
+                    value: "otel-collector.observability.svc.cluster.local:4317"
+                  - name: OTEL_SERVICE_NAME
+                    value: "productcatalogservice"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: recommendationservice
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: ENABLE_TRACING
+                    value: "1"
+                  - name: COLLECTOR_SERVICE_ADDR
+                    value: "otel-collector.observability.svc.cluster.local:4317"
+                  - name: OTEL_SERVICE_NAME
+                    value: "recommendationservice"

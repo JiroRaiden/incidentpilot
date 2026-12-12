@@ -1,0 +1,25 @@
+id: cartservice-readiness-broken
+title: cartservice readiness probe checks the wrong port
+description: >
+  A deploy changes the readiness probe to port 7071 (the server listens on
+  7070). The new pod runs fine but never becomes ready, so the rollout stalls
+  and the old pod keeps serving. Running but not ready is the clue.
+label:
+  root_cause_service: cartservice
+  fault_type: readiness_failure
+  acceptable_actions:
+    - {type: rollback_deployment, target: cartservice}
+difficulty: medium
+inject:
+  - type: patch
+    deployment: cartservice
+    ops:
+      - {op: test, path: /spec/template/spec/containers/0/readinessProbe/grpc/port, value: 7070}
+      - {op: replace, path: /spec/template/spec/containers/0/readinessProbe/grpc/port, value: 7071}
+symptoms:
+  timeout: 3m
+  all:
+    - promql: >-
+        (time() - kube_pod_start_time{namespace="boutique", pod=~"cartservice-.*"} > 60)
+        and on (pod) (kube_pod_status_ready{namespace="boutique", condition="false"} == 1)
+      description: a cart pod running over 60 s without becoming ready

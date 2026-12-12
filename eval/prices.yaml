@@ -1,0 +1,10 @@
+# USD per 1M tokens, used for "cost per incident" in the report.
+# Fill this in from https://ai.google.dev/gemini-api/docs/pricing when you pin
+# your model, and note the date: prices change. Output price applies to
+# thinking tokens too. Models not listed here show "n/a".
+#
+# models:
+#   gemini-3.5-flash:
+#     input: 0.0      # <- replace with the current price
+#     output: 0.0
+models: {}

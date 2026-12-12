@@ -1,0 +1,64 @@
+# Loki in single-binary mode with local filesystem storage.
+# Release name: loki, namespace: observability -> service loki:3100.
+#
+# The chart defaults to a 3-replica "SimpleScalable" install backed by S3,
+# plus caches, a gateway and a canary. None of that fits a laptop, so this
+# file turns it into one pod with a 5 GB volume.
+
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false            # single tenant; no X-Scope-OrgID header needed
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  limits_config:
+    retention_period: 48h
+    # Loki parses "level"/"severity" out of JSON and logfmt lines and stores it
+    # as `detected_level`, so tools can filter with  | detected_level="error"
+    discover_log_levels: true
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+    working_directory: /var/loki/compactor
+
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: true
+    size: 5Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# Scalable components: off.
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+gateway:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false

@@ -1,0 +1,78 @@
+# Grafana Alloy: ships Online Boutique pod logs and Kubernetes events to Loki.
+# Release name: alloy, namespace: observability.
+#
+# Logs are read through the Kubernetes API (the same stream `kubectl logs`
+# uses), so Alloy needs no host mounts and one replica covers the cluster.
+# Labels on every log stream: namespace, pod, container, app.
+
+controller:
+  type: deployment
+  replicas: 1
+
+alloy:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 384Mi
+  configMap:
+    create: true
+    content: |-
+      logging {
+        level  = "info"
+        format = "logfmt"
+      }
+
+      // Find the app's pods.
+      discovery.kubernetes "pods" {
+        role = "pod"
+        namespaces {
+          names = ["boutique"]
+        }
+      }
+
+      // Turn Kubernetes metadata into Loki labels. Keep the set small:
+      // every label value creates a separate stream.
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          target_label  = "app"
+        }
+      }
+
+      // Tail container logs through the API server.
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      // Kubernetes events (OOMKilled, BackOff, Unhealthy, ScalingReplicaSet...).
+      // The API server forgets events after about an hour; Loki keeps them for
+      // the full retention period.
+      loki.source.kubernetes_events "events" {
+        namespaces = ["boutique"]
+        job_name   = "kubernetes-events"
+        log_format = "logfmt"
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.observability.svc.cluster.local:3100/loki/api/v1/push"
+        }
+      }

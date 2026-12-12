@@ -1,0 +1,29 @@
+id: paymentservice-oom
+title: paymentservice memory limit too low (OOMKilled)
+description: >
+  A deploy lowers paymentservice's memory limit from 128Mi to 24Mi, below what
+  the Node.js process needs to start. The new pod is OOMKilled repeatedly; the
+  old pod keeps serving. Evidence: last termination reason OOMKilled, restarts,
+  the changed limit in the recent rollout.
+  Try by hand first: if the pod starts anyway, lower the value further.
+label:
+  root_cause_service: paymentservice
+  fault_type: memory_exhaustion
+  acceptable_actions:
+    - {type: rollback_deployment, target: paymentservice}
+difficulty: medium
+inject:
+  - type: patch
+    deployment: paymentservice
+    ops:
+      - {op: test, path: /spec/template/spec/containers/0/resources/limits/memory, value: 128Mi}
+      - {op: replace, path: /spec/template/spec/containers/0/resources/limits/memory, value: 24Mi}
+      - {op: test, path: /spec/template/spec/containers/0/resources/requests/memory, value: 64Mi}
+      - {op: replace, path: /spec/template/spec/containers/0/resources/requests/memory, value: 24Mi}
+symptoms:
+  timeout: 3m
+  all:
+    - promql: >-
+        kube_pod_container_status_last_terminated_reason{namespace="boutique", pod=~"paymentservice-.*",
+        reason="OOMKilled"} > 0
+      description: payment pod OOMKilled

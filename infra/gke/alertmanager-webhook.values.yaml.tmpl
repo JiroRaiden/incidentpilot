@@ -1,0 +1,23 @@
+# Rendered by scripts/gke-up.sh into .run/ (never committed: it contains the token).
+# Sends incidentpilot alerts to the Cloud Run service; everything else goes nowhere.
+alertmanager:
+  config:
+    route:
+      receiver: "null"
+      group_by: [alertname]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 2h
+      routes:
+        - receiver: incidentpilot
+          matchers: ['source="incidentpilot"']
+    receivers:
+      - name: "null"
+      - name: incidentpilot
+        webhook_configs:
+          - url: "__SERVICE_URL__/alertmanager"
+            send_resolved: false
+            http_config:
+              authorization:
+                type: Bearer
+                credentials: "__WEBHOOK_TOKEN__"

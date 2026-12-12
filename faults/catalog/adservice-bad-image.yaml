@@ -1,0 +1,23 @@
+id: adservice-bad-image
+title: adservice deployed with a tag that doesn't exist
+description: >
+  A deploy references adservice:v0.10.7-rc1, which was never published. The new
+  pod sits in ImagePullBackOff; the old pod keeps serving. Evidence is only in
+  cluster state: the waiting reason and the image in the latest rollout.
+label:
+  root_cause_service: adservice
+  fault_type: bad_image
+  acceptable_actions:
+    - {type: rollback_deployment, target: adservice}
+difficulty: easy
+inject:
+  - type: set_image
+    deployment: adservice
+    image: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/adservice:v0.10.7-rc1
+symptoms:
+  timeout: 3m
+  all:
+    - promql: >-
+        kube_pod_container_status_waiting_reason{namespace="boutique", pod=~"adservice-.*",
+        reason=~"ErrImagePull|ImagePullBackOff"} > 0
+      description: adservice image can't be pulled

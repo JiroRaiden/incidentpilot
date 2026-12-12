@@ -1,0 +1,40 @@
+# The executor's identity: the ONLY credentials that can change the app.
+# Patch deployments (restart = template annotation, rollback = template,
+# scale = the scale subresource) in `boutique`. Read replica sets (to find the
+# previous revision). Nothing else: no create, no delete, no pods, no secrets,
+# no other namespace. `make rbac-check` asserts each of these.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: incidentpilot-executor
+  namespace: incidentpilot
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: incidentpilot-executor
+  namespace: boutique
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: incidentpilot-executor
+  namespace: boutique
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: incidentpilot-executor
+subjects:
+  - kind: ServiceAccount
+    name: incidentpilot-executor
+    namespace: incidentpilot

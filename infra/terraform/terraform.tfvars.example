@@ -1,0 +1,4 @@
+project_id   = "your-project-id"
+region       = "asia-south1"
+zone         = "asia-south1-a"
+gemini_model = "gemini-3.5-flash" # the exact id you evaluated with

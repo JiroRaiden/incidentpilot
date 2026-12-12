@@ -1,0 +1,102 @@
+# kube-prometheus-stack: Prometheus, Alertmanager, kube-state-metrics, Grafana.
+# Release name: kps, namespace: observability.
+#
+# Service names this produces (used by scripts/port-forward.sh):
+#   kps-prometheus:9090, kps-alertmanager:9093, kps-grafana:80
+
+fullnameOverride: kps
+
+# kind runs etcd, the scheduler, the controller manager and kube-proxy bound to
+# localhost, so Prometheus can't scrape them. Left on, they show up as
+# permanently-down targets and fire alerts that have nothing to do with your
+# faults, which is noise for the agents. Turn the scrapes and their rules off.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+# node-exporter reports host-level stats. On kind the "host" is a Docker
+# container, so the numbers are misleading. Container-level CPU and memory come
+# from the kubelet's cAdvisor endpoint, which stays on.
+nodeExporter:
+  enabled: false
+
+defaultRules:
+  create: true
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+    nodeExporterAlerting: false
+    nodeExporterRecording: false
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 2d
+    retentionSize: 2GB
+    # Pick up ServiceMonitors, PodMonitors and PrometheusRules from any
+    # namespace without needing the Helm release label on them.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+grafana:
+  # Local-only cluster; change this if you ever expose Grafana.
+  adminPassword: incidentpilot
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      access: proxy
+      url: http://loki.observability.svc.cluster.local:3100
+    - name: Jaeger
+      type: jaeger
+      uid: jaeger
+      access: proxy
+      url: http://jaeger.observability.svc.cluster.local:16686
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
