@@ -133,3 +133,21 @@ def test_b0_api_failure_is_recorded():
 
     result = run_plain_gemini(INCIDENT, FakeLoki(), "m", client=Broken(), now=NOW)
     assert result.stop_reason == "error" and "quota" in result.error
+
+
+def test_healthy_is_a_valid_answer_but_names_no_cause():
+    from incidentpilot.diagnosis import Diagnosis, problems
+
+    assert problems(Diagnosis(status="healthy", summary="all ready, 0% errors"), set()) == []
+    wrong = problems(Diagnosis(status="healthy", root_cause_service="frontend", fault_type="misconfiguration"),
+                     set())
+    assert wrong and "leave root_cause_service" in wrong[0]
+
+
+
+def test_b1_can_report_a_healthy_cluster():
+    script = [call("get_service_overview", window="5m"),
+              call("submit_diagnosis", status="healthy", root_cause_service="", fault_type="", confidence=0.9,
+                   ranked_services=[], evidence=["c1: every service 0.0% errors"], summary="nothing is wrong")]
+    result = run_single_agent(INCIDENT, make_inv(), ScriptedLlm(model="s", script=script, requests=[]))
+    assert result.diagnosis.status == "healthy" and result.problems == []

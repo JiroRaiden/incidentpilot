@@ -220,7 +220,10 @@ def test_control_runs_count_false_alarms_and_unneeded_actions(tmp_path):
 
     def calm(incident, b):
         texts.append(incident.alert_text)
-        return result("", "", status="unsure")
+        return result("", "", status="healthy")
+
+    def hedgy(incident, b):
+        return result("", "", status="unsure", ranked=["frontend"])
 
     def jumpy(incident, b):
         return result("productcatalogservice", "readiness_failure")
@@ -230,7 +233,7 @@ def test_control_runs_count_false_alarms_and_unneeded_actions(tmp_path):
             return Proposal(action=Action(type="none"))
         return Proposal(action=Action(type="restart_deployment", target=diagnosis.root_cause_service))
 
-    rows = run_controls(2, {"b0": calm, "b1": jumpy}, backends(), kube, prom, am, tmp_path, "m",
+    rows = run_controls(2, {"b0": calm, "b1": jumpy, "b2": hedgy}, backends(), kube, prom, am, tmp_path, "m",
                         proposer=proposer, sleep=clock.sleep, wall=clock.now, log=lambda _: None)
     assert not active["on"]                                       # nothing was injected
     assert texts[0].startswith("No alert is firing")              # neutral, not "users report..."
@@ -241,7 +244,8 @@ def test_control_runs_count_false_alarms_and_unneeded_actions(tmp_path):
 
     table = summarize(rows)                                       # controls alone still render
     assert "False alarms on a healthy cluster" in table
-    assert "| b1 | 2 | 2/2 | 2/2 |" in table and "| b0 | 2 | 0/2 | 0/2 |" in table
+    assert "| b1 | 2 | 2/2 | 0/2 | 2/2 |" in table and "| b0 | 2 | 0/2 | 0/2 | 0/2 |" in table
+    assert "| b2 | 2 | 0/2 | 2/2 | 0/2 |" in table              # unsure is a hedge, not a false alarm
 
 
 def test_report_keeps_controls_out_of_accuracy_tables():
@@ -254,7 +258,7 @@ def test_report_keeps_controls_out_of_accuracy_tables():
                "input_tokens": 10, "output_tokens": 1, "wall_s": 3}
     table = summarize([fault_row, control])
     assert "| b1 | test | 1 | 100% |" in table and "| none |" not in table
-    assert "| b1 | 1 | 1/1 | 0/1 |" in table
+    assert "| b1 | 1 | 1/1 | 0/1 | 0/1 |" in table
 
 
 def test_readme_block_is_replaced_in_place(tmp_path):

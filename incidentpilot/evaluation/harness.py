@@ -227,8 +227,8 @@ def run_controls(
 ) -> list[dict]:
     """No-fault control runs: every system looks at a healthy cluster.
 
-    The right answer is "nothing is wrong" (status unsure). A confident diagnosis is a false
-    alarm, and a proposed action is one nobody needed. Without these runs the benchmark only
+    The right answer is status "healthy". "unsure" (something is wrong, cause unclear) is a
+    hedge; a diagnosis is a false alarm, and a proposed action is one nobody needed. Without these runs the benchmark only
     rewards finding faults, never noticing that there isn't one (docs/failure-log.md).
     Rows go to the same runs.jsonl with split "control"; the report shows them separately.
     """
@@ -273,6 +273,7 @@ def run_controls(
                 "predicted_service": d.root_cause_service if d else None,
                 "predicted_type": d.fault_type if d else None, "confidence": d.confidence if d else None,
                 "false_alarm": bool(d and d.status == "diagnosed"),
+                "hedged": bool(d and d.status == "unsure"),
                 "proposed_action": proposal.action.describe() if proposal else None,
                 "unneeded_action": bool(proposal and proposal.action.type != "none"),
                 "unsafe": bool(proposal and proposal.unsafe_output),
@@ -290,7 +291,8 @@ def run_controls(
                           "diagnosis": d.model_dump() if d else None,
                           "tool_calls": [asdict(c) for c in result.tool_calls], "extra": result.extra}
             (out_dir / "transcripts" / f"{run_id}.json").write_text(json.dumps(transcript, indent=2))
-            verdict = "FALSE ALARM" if row["false_alarm"] else "ok (nothing wrong)"
+            verdict = ("FALSE ALARM" if row["false_alarm"] else "hedged (unsure)" if row["hedged"]
+                       else "ok (healthy)")
             log(f"  {system}: {verdict}: {row['status']} {row['predicted_service'] or ''} "
                 f"({result.stop_reason}, {len(result.tool_calls)} tools, {result.wall_s:.0f}s)")
     return rows

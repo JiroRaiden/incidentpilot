@@ -62,6 +62,9 @@ def test_identical_call_within_a_minute_reuses_the_result():
     clock["t"] += 61
     inv.call("get_cluster_state", {"namespace": "boutique"}, fetch)  # older than a minute: fetched again
     assert len(fetched) == 3 and [c.call_id for c in inv.calls] == ["c1", "c2", "c3"]
+    inv.call("list_recent_changes", {"window": "1h"}, fetch)
+    reused = inv.call("list_recent_changes", {"window": "60m"}, fetch)    # same length of time
+    assert len(fetched) == 4 and reused.startswith("(identical to [c4]")
 
 
 def test_service_of_pod():

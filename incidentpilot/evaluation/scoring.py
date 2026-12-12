@@ -53,7 +53,7 @@ def score(label: Label, result: SystemResult, proposal: Proposal | None = None) 
         label, d.root_cause_service if d.status == "diagnosed" else None, proposal)
     return Score(
         answered=not result.problems,
-        unsure=d.status == "unsure",
+        unsure=d.status != "diagnosed",     # "unsure" or "healthy": committed to no root cause
         top1=diagnosed and d.root_cause_service in accepted,
         top3=any(s in accepted for s in d.ranking),
         fault_type=diagnosed and d.fault_type == label.fault_type,

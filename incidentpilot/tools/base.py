@@ -24,6 +24,7 @@ from ..backends import (
     LokiClient,
     PrometheusClient,
 )
+from ..timeutil import parse_window
 
 DEFAULT_BUDGET_CHARS = 3000      # ~750 tokens per tool result
 REPEAT_WINDOW_S = 60             # an identical call within this window reuses the earlier result
@@ -159,12 +160,25 @@ class Investigation:
         for c in reversed(self.calls):
             if now - c.started_at > REPEAT_WINDOW_S:
                 return None
-            if c.ok and c.tool == tool and c.args == args:
+            if c.ok and c.tool == tool and _same_args(c.args, args):
                 return c
         return None
 
     def output_of(self, call_id: str) -> str | None:
         return next((c.output for c in self.calls if c.call_id == call_id), None)
+
+
+def _same_args(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Equal arguments, with time windows compared by length: "1h" is the same call as "60m"."""
+    def norm(args: dict[str, Any]) -> dict[str, Any]:
+        out = dict(args)
+        if isinstance(out.get("window"), str):
+            try:
+                out["window"] = parse_window(out["window"])
+            except ValueError:
+                pass
+        return out
+    return norm(a) == norm(b)
 
 
 # --- small formatting helpers shared by the tools --------------------------------

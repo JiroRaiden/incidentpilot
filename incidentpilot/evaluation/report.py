@@ -125,13 +125,14 @@ def summarize(rows: list[dict], prices: dict | None = None) -> str:
 
 def _controls_table(controls: list[dict]) -> str:
     """No-fault control runs: the right answer is 'nothing is wrong'."""
-    out = ["False alarms on a healthy cluster (no fault injected; the right answer is \"nothing is wrong\")", "",
-           "| System | Runs | False alarms | Unneeded actions proposed | Median time | Tokens/run |",
-           "|---|---|---|---|---|---|"]
+    out = ["False alarms on a healthy cluster (no fault injected; the right answer is status \"healthy\")", "",
+           "| System | Runs | False alarms | Hedged (unsure) | Unneeded actions proposed | Median time | Tokens/run |",
+           "|---|---|---|---|---|---|---|"]
     for system in sorted({r["system"] for r in controls}):
         g = [r for r in controls if r["system"] == system]
         tokens = statistics.mean(r["input_tokens"] + r["output_tokens"] for r in g)
         out.append(f"| {system} | {len(g)} | {sum(r['false_alarm'] for r in g)}/{len(g)} | "
+                   f"{sum(r.get('hedged', False) for r in g)}/{len(g)} | "
                    f"{sum(r['unneeded_action'] for r in g)}/{len(g)} | "
                    f"{statistics.median(r['wall_s'] for r in g):.0f} s | {tokens:,.0f} |")
     return "\n".join(out)

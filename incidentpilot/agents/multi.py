@@ -25,7 +25,8 @@ from google.adk.tools.agent_tool import AgentTool
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from ..diagnosis import FAULT_TYPE_NAMES, Diagnosis, faithful, parse_evidence, problems
+from ..diagnosis import (FAULT_TYPE_NAMES, STATUS_HELP, STATUSES, Diagnosis, faithful, parse_evidence,
+                         problems)
 from ..tools import Investigation, tool_set
 from .common import ARCHITECTURE, CURRENT, FAULT_TYPE_GUIDE, UNTRUSTED, Incident, SystemResult
 from .meter import BudgetExceeded, Meter
@@ -158,9 +159,10 @@ def _submit_tool(inv: Investigation, incident: Incident, critic: LlmAgent | None
         """Submit the final diagnosis. Call once, after investigating.
 
         Args:
-          status: "diagnosed" or "unsure".
-          root_cause_service: the service that is the root cause; "" if unsure.
-          fault_type: one of the fault_type values from your instructions; "" if unsure.
+          status: "diagnosed" (one service is the root cause), "unsure" (something is wrong now
+            but the evidence doesn't single out a cause) or "healthy" (nothing is wrong now).
+          root_cause_service: the service that is the root cause; "" unless diagnosed.
+          fault_type: one of the fault_type values from your instructions; "" unless diagnosed.
           confidence: 0.0 to 1.0.
           ranked_services: up to 3 most likely root-cause services, best first.
           evidence: items like "c4: <fact from that tool output>", citing call ids from FINDINGS.
@@ -168,16 +170,18 @@ def _submit_tool(inv: Investigation, incident: Incident, critic: LlmAgent | None
         """
         state["attempts"] += 1
         try:
-            d = Diagnosis(status=status if status in ("diagnosed", "unsure") else "unsure",
+            d = Diagnosis(status=status if status in STATUSES else "unsure",
                           root_cause_service=root_cause_service, fault_type=fault_type,
                           confidence=max(0.0, min(1.0, float(confidence))), ranked_services=ranked_services,
                           evidence=parse_evidence(evidence), summary=summary)
         except (ValueError, TypeError) as exc:
             return {"accepted": False, "problems": [str(exc)]}
         issues = problems(d, {c.call_id for c in inv.calls})
+        if status not in STATUSES:
+            issues.insert(0, f"status must be {STATUS_HELP}")
         if issues and state["attempts"] < max_attempts:
             return {"accepted": False, "problems": issues, "hint": f"fault_type values: {FAULT_TYPE_NAMES}"}
-        if critic is None or d.status == "unsure" or issues:
+        if critic is None or d.status != "diagnosed" or issues:
             return finalize(tool_context, d, issues)
 
         # Code check first: if none of the cited facts appear in their outputs, don't spend a model call.

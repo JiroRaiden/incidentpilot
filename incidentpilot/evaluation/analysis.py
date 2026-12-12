@@ -33,6 +33,8 @@ def classify(row: dict) -> str | None:
         return f"no answer ({row['stop_reason']})"
     if row["problems"]:
         return "invalid answer"
+    if row["status"] == "healthy":
+        return "said nothing is wrong (missed the incident)"
     if row["status"] == "unsure":
         return "unsure (right service in top 3)" if row["top3"] else "unsure"
     predicted, label = row["predicted_service"], row["label_service"]

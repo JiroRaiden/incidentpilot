@@ -19,7 +19,7 @@ from google.adk.runners import InMemoryRunner
 from google.adk.tools import ToolContext
 from google.genai import types
 
-from ..diagnosis import FAULT_TYPE_NAMES, Diagnosis, parse_evidence, problems
+from ..diagnosis import FAULT_TYPE_NAMES, STATUS_HELP, STATUSES, Diagnosis, parse_evidence, problems
 from ..tools import Investigation, build_tools
 from .common import ARCHITECTURE, CURRENT, FAULT_TYPE_GUIDE, UNTRUSTED, Incident, SystemResult
 
@@ -46,7 +46,8 @@ How to investigate:
 9. Aim for about 12 tool calls. Then call submit_diagnosis exactly once.
    - evidence: 2-5 items, each "<call id>: <specific fact copied from that output>",
      e.g. "c4: cartservice last terminated OOMKilled (exit 137)".
-   - If the evidence doesn't single out one service, use status "unsure" and still rank candidates.
+   - If something is wrong but the evidence doesn't single out one service, use status "unsure"
+     and still rank candidates. If nothing is wrong right now, use status "healthy".
 """
 
 
@@ -66,9 +67,10 @@ def _submit_tool(inv: Investigation, max_attempts: int = 3):
         """Submit your final diagnosis. Call exactly once, after investigating.
 
         Args:
-          status: "diagnosed" or "unsure".
-          root_cause_service: the service that is the root cause; "" if unsure.
-          fault_type: one of the fault_type values from your instructions; "" if unsure.
+          status: "diagnosed" (one service is the root cause), "unsure" (something is wrong now
+            but the evidence doesn't single out a cause) or "healthy" (nothing is wrong now).
+          root_cause_service: the service that is the root cause; "" unless diagnosed.
+          fault_type: one of the fault_type values from your instructions; "" unless diagnosed.
           confidence: 0.0 to 1.0.
           ranked_services: up to 3 most likely root-cause services, best first.
           evidence: items like "c4: <fact from that tool output>", citing tool call ids.
@@ -77,7 +79,7 @@ def _submit_tool(inv: Investigation, max_attempts: int = 3):
         attempts["n"] += 1
         try:
             diagnosis = Diagnosis(
-                status=status if status in ("diagnosed", "unsure") else "unsure",
+                status=status if status in STATUSES else "unsure",
                 root_cause_service=root_cause_service, fault_type=fault_type,
                 confidence=max(0.0, min(1.0, float(confidence))),
                 ranked_services=ranked_services, evidence=parse_evidence(evidence), summary=summary,
@@ -85,8 +87,8 @@ def _submit_tool(inv: Investigation, max_attempts: int = 3):
         except (ValueError, TypeError) as exc:
             return {"accepted": False, "problems": [str(exc)]}
         issues = problems(diagnosis, {c.call_id for c in inv.calls})
-        if status not in ("diagnosed", "unsure"):
-            issues.insert(0, 'status must be "diagnosed" or "unsure"')
+        if status not in STATUSES:
+            issues.insert(0, f"status must be {STATUS_HELP}")
         if issues and attempts["n"] < max_attempts:
             return {"accepted": False, "problems": issues,
                     "hint": f"fix and call submit_diagnosis again; fault_type values: {FAULT_TYPE_NAMES}"}

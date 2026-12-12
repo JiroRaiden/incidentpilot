@@ -46,9 +46,9 @@ make report          # print the latest table again
 Options: `make eval REPEATS=1 SPLIT=dev SYSTEMS=b1 CONTROLS=0`.
 
 **No-fault controls.** Each control run shows every system the healthy cluster with
-"No alert is firing. Health check requested ...". The right answer is "nothing is wrong"
-(status `unsure`); a confident diagnosis counts as a false alarm and a proposed action as
-an unneeded one. The report shows them in their own table. A benchmark that only ever
+"No alert is firing. Health check requested ...". The right answer is status `healthy`;
+`unsure` ("something is wrong, cause unclear") counts as a hedge, a diagnosis as a false
+alarm, and a proposed action as an unneeded one. The report shows them in their own table. A benchmark that only ever
 contains faults can't reward a system for noticing there isn't one.
 
 `eval-smoke` uses a dev fault (`SMOKE_FAULT`, default productcatalog-pod-failure) so that

@@ -415,7 +415,7 @@ Each entry says: **What** it is, **Why** it exists and lives there, **Look at** 
 - **Why:** agents' cluster reads go through the reader identity only.
 
 #### `incidentpilot/diagnosis.py` (117 lines)
-- **What:** the answer every system must produce: `Diagnosis` (`status` "diagnosed" or "unsure", `root_cause_service`, `fault_type`, `confidence`, `ranked_services`, `evidence` list of `{call_id, finding}`, `summary`), plus `problems()` (validation), `faithful()` and `faithfulness()`.
+- **What:** the answer every system must produce: `Diagnosis` (`status` "diagnosed", "unsure" or "healthy", `root_cause_service`, `fault_type`, `confidence`, `ranked_services`, `evidence` list of `{call_id, finding}`, `summary`), plus `problems()` (validation), `faithful()` and `faithfulness()`.
 - **Why in its own file:** B0, B1, B2, scoring and the service all share it.
 - **Look at:** the `ranking` property (root cause first, then up to 3 total; used for top-3 scoring); `problems()` rejecting unknown services, unknown fault types and call ids that don't exist; `faithful()` checking that a finding's key tokens actually appear in that call's output.
 

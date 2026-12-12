@@ -132,3 +132,24 @@ can't answer and the orchestrator doesn't re-ask; `make eval` starts with no-fau
 runs and the report shows each system's false-alarm rate.
 **Lesson:** a benchmark made only of faults rewards always finding one. Measure the "nothing is
 wrong" case, and check whether the prompt presupposes the answer.
+
+## 2026-12-12 · The answer format couldn't say "nothing is wrong"
+
+**Expected:** after the false-alarm fixes, every system answers a healthy-cluster control with
+"nothing is wrong".
+**Happened:** first control run (one sample each): B2 and B0 answered unsure, but B1 answered
+`diagnosed frontend / misconfiguration, confidence 1.0` while its own summary said "The Online
+Boutique shop is completely healthy right now" and every cited fact said 0% errors. P0 named
+recommendationservice because of 3 new info-level log lines (`[Recv ListRecommendations] <*>`).
+**Cause:** the Diagnosis status was "diagnosed" or "unsure", and "unsure" meant "something is
+wrong but I can't pin it down", so a correct "healthy" verdict had no valid encoding. P0 had no
+"nothing notable" rule: any anomaly, even a few info lines, named a service.
+**Fix:** a third status, `healthy` (root cause and fault type must be empty), in every system's
+answer format and instructions; controls now count `healthy` as right, `unsure` as a hedge and
+`diagnosed` as a false alarm. P0 only names a service with a metric anomaly or an error-level log
+surge, otherwise answers `healthy`. Also: `bad_image` now says it means a pull error
+(ErrImagePull / ImagePullBackOff), after B1 and B2 twice read the pause image of a Chaos Mesh pod
+failure as a bad deployment; and repeated calls are matched with windows compared by length
+("1h" = "60m").
+**Lesson:** the output schema is part of the prompt. If the right answer can't be expressed, the
+model picks the closest wrong one.

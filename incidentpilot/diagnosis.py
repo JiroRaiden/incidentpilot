@@ -18,13 +18,21 @@ from .faults.schema import APP_SERVICES, FAULT_TYPES
 FAULT_TYPE_NAMES = sorted(FAULT_TYPES)
 
 
+STATUSES = ("diagnosed", "unsure", "healthy")
+STATUS_HELP = ('"diagnosed" (one service is the root cause), "unsure" (something is wrong now but the '
+               'evidence doesn\'t single out a cause), or "healthy" (nothing is wrong right now)')
+
+
 class Evidence(BaseModel):
     call_id: str
     finding: str
 
 
 class Diagnosis(BaseModel):
-    status: Literal["diagnosed", "unsure"]
+    # diagnosed: one service is the root cause. unsure: something is wrong now, but the evidence
+    # doesn't single out a cause. healthy: nothing is wrong right now. Before "healthy" existed, an
+    # agent whose own summary said "the shop is completely healthy" had to pick "diagnosed".
+    status: Literal["diagnosed", "unsure", "healthy"]
     root_cause_service: str = ""
     fault_type: str = ""
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -50,6 +58,8 @@ def problems(d: Diagnosis, known_call_ids: set[str] | None) -> list[str]:
     known_call_ids=None means the system had no tools (B0): no citations needed.
     """
     errors = []
+    if d.status == "healthy" and (d.root_cause_service or d.fault_type):
+        errors.append('status "healthy" means nothing is wrong: leave root_cause_service and fault_type empty')
     if d.status == "diagnosed":
         if d.root_cause_service not in APP_SERVICES:
             errors.append(f"root_cause_service must be one of {sorted(APP_SERVICES)}")

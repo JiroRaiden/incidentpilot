@@ -1,4 +1,5 @@
-"""P0: the pre-filter alone, no LLM. Answer = the top-ranked anomalous service.
+"""P0: the pre-filter alone, no LLM. Answer = the top-ranked service with a metric anomaly or an
+error-level log surge; "healthy" if there is none.
 
 Zero tokens, about a second. Every LLM system has to justify its cost against this.
 """
@@ -33,17 +34,23 @@ def run_prefilter_only(incident: Incident, inv: Investigation) -> SystemResult:
     tool_set(inv)["get_anomalies"]()            # records the pre-filter output in the transcript
     p = prefilter_for(inv)
     result = SystemResult(system="p0", model="none", diagnosis=None, tool_calls=list(inv.calls))
-    if p.ranking:
-        top = p.ranking[0][0]
+    # Only metric anomalies and error-level log surges count as a problem. A handful of new
+    # info-level lines (e.g. "[Recv ListRecommendations] <product ids>") once made P0 name a
+    # service on a healthy cluster; on its own that's noise, not an incident.
+    notable = {a.service for a in p.metrics} | {a.service for a in p.logs if a.errorish}
+    ranking = [(s, score) for s, score in p.ranking if s in notable]
+    if ranking:
+        top = ranking[0][0]
         signal = next((a.signal for a in p.metrics if a.service == top), "")
         fault_type = TYPE_FROM_SIGNAL.get(signal, "")
         if top in BACKING_STORES and fault_type == "pod_failure":
             fault_type = "dependency_unavailable"
         result.diagnosis = Diagnosis(
             status="diagnosed", root_cause_service=top, fault_type=fault_type,
-            confidence=0.0, ranked_services=[s for s, _ in p.ranking[:3]],
-            summary=f"highest anomaly score; strongest signal {signal or 'log templates'}")
+            confidence=0.0, ranked_services=[s for s, _ in ranking[:3]],
+            summary=f"highest anomaly score; strongest signal {signal or 'error log templates'}")
     else:
-        result.diagnosis = Diagnosis(status="unsure", summary="no anomalies above threshold")
+        why = "only info-level log changes" if p.ranking else "no anomalies above threshold"
+        result.diagnosis = Diagnosis(status="healthy", summary=f"nothing notable: {why}")
     result.wall_s = time.perf_counter() - start
     return result

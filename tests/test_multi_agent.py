@@ -131,3 +131,23 @@ def test_p0_names_the_top_anomaly_without_any_llm():
     assert result.diagnosis.root_cause_service == "paymentservice"
     assert result.input_tokens == 0 and result.tool_calls[0].tool == "get_anomalies"
     assert "paymentservice error_ratio: 0.6 now vs 0 baseline" in result.tool_calls[0].output
+
+
+def test_p0_says_healthy_when_only_info_logs_changed(monkeypatch):
+    from incidentpilot.agents import prefilter_only
+    from incidentpilot.prefilter import Prefilter
+    from incidentpilot.prefilter.logs import LogAnomaly
+
+    info = LogAnomaly("recommendationservice", "[Recv ListRecommendations] <*>", 3, 0.0, 4.0, errorish=False)
+    monkeypatch.setattr(prefilter_only, "prefilter_for",
+                        lambda inv: Prefilter(logs=[info], ranking=[("recommendationservice", 4.0)]))
+    inv = Investigation(backends=backends(), now=lambda: NOW)
+    d = run_prefilter_only(INCIDENT, inv).diagnosis
+    assert d.status == "healthy" and d.root_cause_service == "" and "info-level" in d.summary
+
+    error = LogAnomaly("cartservice", "Can't access cart storage <*>", 30, 0.0, 30.0, errorish=True)
+    monkeypatch.setattr(prefilter_only, "prefilter_for",
+                        lambda inv: Prefilter(logs=[info, error],
+                                              ranking=[("recommendationservice", 4.0), ("cartservice", 9.0)]))
+    d = run_prefilter_only(INCIDENT, Investigation(backends=backends(), now=lambda: NOW)).diagnosis
+    assert d.status == "diagnosed" and d.root_cause_service == "cartservice"   # info-only service skipped
