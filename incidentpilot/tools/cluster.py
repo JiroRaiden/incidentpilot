@@ -29,6 +29,8 @@ def _app_events(b: Backends) -> list[dict[str, Any]]:
 
 # --- get_cluster_state -------------------------------------------------------------
 
+RECENT_EVENTS_S = 600   # events newer than this are "current"; older ones are listed apart
+
 def _container_line(pod: dict[str, Any], now: float) -> str:
     name = pod["metadata"]["name"]
     statuses = pod.get("status", {}).get("containerStatuses") or []
@@ -71,14 +73,26 @@ def cluster_state(b: Backends, namespace: str, now: float) -> str:
     events = sorted(_app_events(b), key=_event_time, reverse=True)
     notable = [e for e in events if e.get("type") == "Warning"
                or e.get("reason") in {"Killing", "OOMKilling", "ScalingReplicaSet", "BackOff", "Unhealthy"}]
-    out.append(f"Recent notable events (newest first, {min(len(notable), 20)} of {len(notable)}):")
-    for e in notable[:20]:
-        obj = e.get("involvedObject", {})
-        count = e.get("count") or 1
-        out.append(f"  {ago(now - _event_time(e)):>8} {e.get('type', ''):<7} {e.get('reason', ''):<18} "
-                   f"{obj.get('kind', '')}/{obj.get('name', '')}: {str(e.get('message', ''))[:200]}"
-                   + (f" (x{count})" if count > 1 else ""))
+    # Split by age so history can't pass for a live problem: a pod that failed probes 30 minutes
+    # ago and is ready now once led agents to diagnose an incident on a healthy cluster.
+    recent = [e for e in notable if now - _event_time(e) <= RECENT_EVENTS_S]
+    older = [e for e in notable if now - _event_time(e) > RECENT_EVENTS_S]
+    minutes = RECENT_EVENTS_S // 60
+    out.append(f"Notable events in the last {minutes} min (newest first, {min(len(recent), 20)} of {len(recent)}):")
+    out += [_event_line(e, now) for e in recent[:20]] or ["  none"]
+    if older:
+        out.append(f"Older notable events, more than {minutes} min ago (may have recovered since; check the "
+                   f"pod lines above), {min(len(older), 8)} of {len(older)}:")
+        out += [_event_line(e, now) for e in older[:8]]
     return "\n".join(out)
+
+
+def _event_line(e: dict[str, Any], now: float) -> str:
+    obj = e.get("involvedObject", {})
+    count = e.get("count") or 1
+    return (f"  {ago(now - _event_time(e)):>8} {e.get('type', ''):<7} {e.get('reason', ''):<18} "
+            f"{obj.get('kind', '')}/{obj.get('name', '')}: {str(e.get('message', ''))[:200]}"
+            + (f" (x{count})" if count > 1 else ""))
 
 
 # --- list_recent_changes -------------------------------------------------------------

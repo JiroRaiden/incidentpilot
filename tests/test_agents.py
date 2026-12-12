@@ -79,7 +79,8 @@ def test_b1_without_submission_is_recorded_not_crashed():
 
 
 def test_b1_tool_budget_tells_the_model_to_stop():
-    script = [call("get_cluster_state", namespace="boutique") for _ in range(4)]
+    # Different arguments each time: identical calls are reused, not counted (tools/base.py).
+    script = [call("query_metrics", promql=f'up{{job="j{i}"}}') for i in range(4)]
     script.append(call("submit_diagnosis", status="unsure", root_cause_service="", fault_type="",
                        confidence=0.2, ranked_services=["paymentservice"], evidence=["c1: OOMKilled"],
                        summary="ran out"))

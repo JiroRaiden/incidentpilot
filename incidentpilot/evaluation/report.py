@@ -47,10 +47,11 @@ def _cost(rows: list[dict], prices: dict) -> str:
 
 def summarize(rows: list[dict], prices: dict | None = None) -> str:
     prices = prices or {}
-    scored = [r for r in rows if r.get("system")]
+    controls = [r for r in rows if r.get("split") == "control" and r.get("system")]
+    scored = [r for r in rows if r.get("system") and r.get("split") != "control"]
     skipped = [r for r in rows if not r.get("system")]
     if not scored:
-        return "_No scored runs yet._"
+        return _controls_table(controls) if controls else "_No scored runs yet._"
     systems = sorted({r["system"] for r in scored})
     models = ", ".join(sorted({f"{r['system']}: `{r['model']}`" for r in scored}))
     repeats = sorted({r["repeat"] for r in scored})
@@ -117,6 +118,22 @@ def summarize(rows: list[dict], prices: dict | None = None) -> str:
         out.append("Runs with changes: " + ", ".join(r["run_id"] for r in changed))
     if skipped:
         out += ["", f"Skipped (no symptoms): {', '.join(sorted({r['fault_id'] for r in skipped}))}"]
+    if controls:
+        out += ["", _controls_table(controls)]
+    return "\n".join(out)
+
+
+def _controls_table(controls: list[dict]) -> str:
+    """No-fault control runs: the right answer is 'nothing is wrong'."""
+    out = ["False alarms on a healthy cluster (no fault injected; the right answer is \"nothing is wrong\")", "",
+           "| System | Runs | False alarms | Unneeded actions proposed | Median time | Tokens/run |",
+           "|---|---|---|---|---|---|"]
+    for system in sorted({r["system"] for r in controls}):
+        g = [r for r in controls if r["system"] == system]
+        tokens = statistics.mean(r["input_tokens"] + r["output_tokens"] for r in g)
+        out.append(f"| {system} | {len(g)} | {sum(r['false_alarm'] for r in g)}/{len(g)} | "
+                   f"{sum(r['unneeded_action'] for r in g)}/{len(g)} | "
+                   f"{statistics.median(r['wall_s'] for r in g):.0f} s | {tokens:,.0f} |")
     return "\n".join(out)
 
 

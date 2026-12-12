@@ -1,7 +1,10 @@
 """Evaluation CLI.
 
   python eval/harness.py run [--split all|dev|test] [--repeats 3] [--systems b0,b1] [--faults a,b]
+                            [--controls N]
       Full benchmark. Writes eval/results/<timestamp>/runs.jsonl + transcripts/.
+      --controls N first runs every system N times on the healthy cluster (false-alarm rate);
+      --faults none --controls N runs only those.
   python eval/harness.py diagnose [--systems b1]
       Run the systems against whatever is happening right now (e.g. after `make fault-inject`)
       and print their answers; scored if a fault is active. The prompt-tuning loop.
@@ -39,7 +42,7 @@ from incidentpilot.backends import (  # noqa: E402
     PrometheusClient,
 )
 from incidentpilot.config import load_settings  # noqa: E402
-from incidentpilot.evaluation.harness import HarnessAbort, alert_text, run_eval  # noqa: E402
+from incidentpilot.evaluation.harness import HarnessAbort, alert_text, run_controls, run_eval  # noqa: E402
 from incidentpilot.evaluation.scoring import score  # noqa: E402
 from incidentpilot.evaluation.splits import load_splits  # noqa: E402
 from incidentpilot.faults import Kubectl, load_catalog  # noqa: E402
@@ -113,7 +116,9 @@ def cmd_run(args) -> int:
     chosen = [f for f in faults.values()
               if (args.split == "all" or splits[f.id] == args.split)
               and (not args.faults or f.id in args.faults.split(","))]
-    if not chosen:
+    if args.faults == "none":
+        chosen = []
+    if not chosen and not args.controls:
         sys.exit("no faults selected")
     wanted = args.systems.split(",")
     unknown = set(wanted) - set(ALL_SYSTEMS)
@@ -122,12 +127,16 @@ def cmd_run(args) -> int:
     systems = {k: v for k, v in make_systems(model).items() if k in wanted}
     plan = [(f, r) for r in range(args.repeats) for f in chosen]  # repeats outermost: partial batches stay balanced
     out = RESULTS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    print(f"{len(plan)} runs ({len(chosen)} faults x {args.repeats} repeats) x systems {list(systems)} "
-          f"with {model}\nresults: {out}")
+    print(f"{len(plan)} runs ({len(chosen)} faults x {args.repeats} repeats) + {args.controls} no-fault "
+          f"controls, x systems {list(systems)} with {model}\nresults: {out}")
     kube = Kubectl(namespace=settings.app_namespace)
     try:
-        run_eval(plan, splits, systems, backends, kube, prom, backends.alertmanager, out, model,
-                 proposer=lambda diagnosis: propose(diagnosis, model))
+        if args.controls:
+            run_controls(args.controls, systems, backends, kube, prom, backends.alertmanager, out, model,
+                         proposer=lambda diagnosis: propose(diagnosis, model))
+        if plan:
+            run_eval(plan, splits, systems, backends, kube, prom, backends.alertmanager, out, model,
+                     proposer=lambda diagnosis: propose(diagnosis, model))
     except HarnessAbort as exc:
         print(f"\nABORTED: {exc}\nPartial results are in {out}")
         return 1
@@ -211,6 +220,8 @@ def main() -> int:
     run.add_argument("--systems", default="p0,b0,b1,b2")
     run.add_argument("--faults", default="")
     run.add_argument("--allow-model-alias", action="store_true")
+    run.add_argument("--controls", type=int, default=0,
+                     help="no-fault control runs on the healthy cluster, before the faults (false-alarm rate)")
     diag = sub.add_parser("diagnose")
     diag.add_argument("--systems", default="p0,b0,b1,b2")
     args = parser.parse_args()

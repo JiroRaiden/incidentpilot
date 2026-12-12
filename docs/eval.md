@@ -37,16 +37,26 @@ and say so.
 ## The benchmark
 
 ```bash
-make eval-smoke      # 1 fault x 1 repeat: checks the whole pipeline (~6 min)
-make eval            # 15 faults x 3 repeats, B0 + B1 on each incident (~4-5 h), then README table
+make eval-smoke      # 1 dev fault x 1 repeat: checks the whole pipeline (~6 min)
+make eval            # 2 no-fault controls, then every fault x 3 repeats, then README table
+make eval-controls   # only the no-fault controls (N=3): false-alarm rate on a healthy cluster
 make report          # print the latest table again
 ```
 
-Options: `make eval REPEATS=1 SPLIT=dev SYSTEMS=b1`.
+Options: `make eval REPEATS=1 SPLIT=dev SYSTEMS=b1 CONTROLS=0`.
+
+**No-fault controls.** Each control run shows every system the healthy cluster with
+"No alert is firing. Health check requested ...". The right answer is "nothing is wrong"
+(status `unsure`); a confident diagnosis counts as a false alarm and a proposed action as
+an unneeded one. The report shows them in their own table. A benchmark that only ever
+contains faults can't reward a system for noticing there isn't one.
+
+`eval-smoke` uses a dev fault (`SMOKE_FAULT`, default productcatalog-pod-failure) so that
+even a pipeline check never shows you held-out results.
 
 Per run the harness: waits for a stably healthy cluster → injects → waits for
 symptoms → waits for the real Alertmanager alert (up to 3 min; otherwise a
-generic "users report problems" message) → runs each system on that same live
+neutral "no alert is firing, health check requested" message) → runs each system on that same live
 incident (order alternates between repeats) → cleans up → waits for recovery.
 If the cluster won't get healthy, it runs `make reset` once and aborts if that
 fails, rather than producing numbers from a broken baseline.

@@ -26,6 +26,7 @@ from ..backends import (
 )
 
 DEFAULT_BUDGET_CHARS = 3000      # ~750 tokens per tool result
+REPEAT_WINDOW_S = 60             # an identical call within this window reuses the earlier result
 DEFAULT_MAX_CALLS = 25
 
 # The answer key must never reach the agent. Chaos Mesh objects are named
@@ -114,6 +115,15 @@ class Investigation:
     cache: dict[str, Any] = field(default_factory=dict)
 
     def call(self, tool: str, args: dict[str, Any], fn: Callable[[], str]) -> str:
+        repeat = self._recent_repeat(tool, args)
+        if repeat is not None:
+            # Same call moments ago: hand back the same evidence under its original id instead of
+            # querying again. B2 once asked for cluster state 7 times in one run. A specialist
+            # starts fresh on every delegation, so it gets the full output, not just a pointer.
+            age = self.now() - repeat.started_at
+            self.cache["repeated_calls"] = self.cache.get("repeated_calls", 0) + 1
+            return (f"(identical to [{repeat.call_id}] from {age:.0f}s ago; not fetched again, cite "
+                    f"{repeat.call_id})\n{repeat.output}")
         if len(self.calls) >= self.max_calls:
             return (f"[budget] {self.max_calls} tool calls used. Do not call more tools; "
                     "call submit_diagnosis now with what you have (status 'unsure' if needed).")
@@ -143,6 +153,15 @@ class Investigation:
         self.calls.append(ToolCall(call_id, tool, args, shown, ok, truncated, started,
                                    (time.perf_counter() - t0) * 1000))
         return shown
+
+    def _recent_repeat(self, tool: str, args: dict[str, Any]) -> ToolCall | None:
+        now = self.now()
+        for c in reversed(self.calls):
+            if now - c.started_at > REPEAT_WINDOW_S:
+                return None
+            if c.ok and c.tool == tool and c.args == args:
+                return c
+        return None
 
     def output_of(self, call_id: str) -> str | None:
         return next((c.output for c in self.calls if c.call_id == call_id), None)

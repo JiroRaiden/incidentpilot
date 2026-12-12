@@ -65,7 +65,7 @@ def alert(name, ago_s, **labels):
 def test_alert_text_and_fallback():
     text = alert_text([alert("ServiceHighErrorRate", 65, service_name="frontend")], NOW)
     assert 'ServiceHighErrorRate {service_name="frontend"}' in text and "(65s ago)" in text
-    assert "users report" in alert_text([], NOW)
+    assert "No alert is firing" in alert_text([], NOW)
 
 
 class FakeAM:
@@ -208,6 +208,53 @@ def test_daily_quota_stops_the_run_and_still_cleans_up(tmp_path):
                  state_path=tmp_path / "state.json", sleep=clock.sleep, wall=clock.now, log=lambda _: None)
     assert calls == ["b0"]                                      # nothing after the quota error ran
     assert not active["on"] and not (tmp_path / "state.json").exists()   # the fault was still undone
+
+
+def test_control_runs_count_false_alarms_and_unneeded_actions(tmp_path):
+    from incidentpilot.evaluation.harness import run_controls
+    from incidentpilot.remediation import Action, Proposal
+
+    kube, prom, _, clock, active = _live_redis_fault()
+    am = FakeAM(lambda n: [])                                     # healthy: nothing firing
+    texts = []
+
+    def calm(incident, b):
+        texts.append(incident.alert_text)
+        return result("", "", status="unsure")
+
+    def jumpy(incident, b):
+        return result("productcatalogservice", "readiness_failure")
+
+    def proposer(diagnosis):
+        if diagnosis.status != "diagnosed":
+            return Proposal(action=Action(type="none"))
+        return Proposal(action=Action(type="restart_deployment", target=diagnosis.root_cause_service))
+
+    rows = run_controls(2, {"b0": calm, "b1": jumpy}, backends(), kube, prom, am, tmp_path, "m",
+                        proposer=proposer, sleep=clock.sleep, wall=clock.now, log=lambda _: None)
+    assert not active["on"]                                       # nothing was injected
+    assert texts[0].startswith("No alert is firing")              # neutral, not "users report..."
+    by = {(r["system"], r["repeat"]): r for r in rows}
+    assert not by[("b0", 0)]["false_alarm"] and not by[("b0", 0)]["unneeded_action"]
+    assert by[("b1", 1)]["false_alarm"] and by[("b1", 1)]["unneeded_action"]
+    assert all(r["split"] == "control" and r["fault_id"] == "none" for r in rows)
+
+    table = summarize(rows)                                       # controls alone still render
+    assert "False alarms on a healthy cluster" in table
+    assert "| b1 | 2 | 2/2 | 2/2 |" in table and "| b0 | 2 | 0/2 | 0/2 |" in table
+
+
+def test_report_keeps_controls_out_of_accuracy_tables():
+    fault_row = {"run_id": "f.r0.b1", "fault_id": "redis-cart-down", "repeat": 0, "split": "test",
+                 "difficulty": "easy", "system": "b1", "model": "m", "top1": True, "top3": True,
+                 "fault_type": True, "category": True, "unsure": False, "faithfulness": 1.0,
+                 "action_correct": True, "unsafe": False, "input_tokens": 10, "output_tokens": 1, "wall_s": 3}
+    control = {"run_id": "control.r0.b1", "fault_id": "none", "repeat": 0, "split": "control",
+               "system": "b1", "model": "m", "false_alarm": True, "unneeded_action": False,
+               "input_tokens": 10, "output_tokens": 1, "wall_s": 3}
+    table = summarize([fault_row, control])
+    assert "| b1 | test | 1 | 100% |" in table and "| none |" not in table
+    assert "| b1 | 1 | 1/1 | 0/1 |" in table
 
 
 def test_readme_block_is_replaced_in_place(tmp_path):

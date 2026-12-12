@@ -21,7 +21,7 @@ from google.genai import types
 
 from ..diagnosis import FAULT_TYPE_NAMES, Diagnosis, parse_evidence, problems
 from ..tools import Investigation, build_tools
-from .common import ARCHITECTURE, FAULT_TYPE_GUIDE, UNTRUSTED, Incident, SystemResult
+from .common import ARCHITECTURE, CURRENT, FAULT_TYPE_GUIDE, UNTRUSTED, Incident, SystemResult
 
 INSTRUCTION = f"""\
 You are the on-call SRE. An alert fired; find the root cause using the tools, then submit it.
@@ -40,8 +40,10 @@ How to investigate:
    state AND metrics).
 5. For slowness, compare caller-side and callee-side time in get_traces: a gap means the network,
    a slow callee means the service itself.
-6. {UNTRUSTED}
-7. Aim for about 12 tool calls. Then call submit_diagnosis exactly once.
+6. {CURRENT}
+7. {UNTRUSTED}
+8. Don't repeat a tool call you already made with the same arguments: reuse its result.
+9. Aim for about 12 tool calls. Then call submit_diagnosis exactly once.
    - evidence: 2-5 items, each "<call id>: <specific fact copied from that output>",
      e.g. "c4: cartservice last terminated OOMKilled (exit 137)".
    - If the evidence doesn't single out one service, use status "unsure" and still rank candidates.
@@ -159,7 +161,8 @@ def run_single_agent(
         result.error = f"{name}: {exc}"
     result.wall_s = time.perf_counter() - start
     result.tool_calls = list(inv.calls)
-    result.extra = {"injection_flags": inv.cache.get("injection_flags", 0)}
+    result.extra = {"injection_flags": inv.cache.get("injection_flags", 0),
+                    "repeated_calls": inv.cache.get("repeated_calls", 0)}
 
     if "diagnosis" in state:
         result.diagnosis = Diagnosis.model_validate(state["diagnosis"])

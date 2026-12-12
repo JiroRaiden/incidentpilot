@@ -5,7 +5,7 @@ CLUSTER := incidentpilot
 .DEFAULT_GOAL := help
 .PHONY: help venv prereqs gemini-smoke cluster cluster-down app forward forward-stop status verify \
 	validate sim faults health fault-run faults-check fault-inject fault-clean reset \
-	reader executor-kubeconfig rbac-check proposals approve execute serve demo gke-up gke-down diagnose eval eval-smoke report ablations analyze test lint
+	reader executor-kubeconfig rbac-check proposals approve execute serve demo gke-up gke-down diagnose eval eval-smoke eval-controls report ablations analyze test lint
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -79,6 +79,8 @@ reset: ## Safety net: delete all chaos, restore every deployment from infra/app
 REPEATS ?= 3
 SPLIT ?= all
 SYSTEMS ?= p0,b0,b1,b2
+CONTROLS ?= 2
+SMOKE_FAULT ?= productcatalog-pod-failure
 
 reader: ## Refresh the read-only agent kubeconfig (token lasts 24 h)
 	scripts/sa-kubeconfig.sh reader
@@ -93,11 +95,15 @@ diagnose: ## Run the systems against the current incident (after make fault-inje
 	$(PY) eval/harness.py diagnose --systems $(SYSTEMS)
 
 eval: ## Full benchmark, P0+B0+B1+B2 (15 faults x REPEATS, ~6 h) + results table into README
-	$(PY) eval/harness.py run --split $(SPLIT) --repeats $(REPEATS) --systems $(SYSTEMS)
+	$(PY) eval/harness.py run --split $(SPLIT) --repeats $(REPEATS) --systems $(SYSTEMS) --controls $(CONTROLS)
 	$(PY) eval/report.py --readme
 
-eval-smoke: ## One fault, one repeat, all SYSTEMS: checks the whole pipeline (~8 min)
-	$(PY) eval/harness.py run --faults redis-cart-down --repeats 1 --systems $(SYSTEMS) --allow-model-alias
+eval-smoke: ## One dev fault, one repeat, all SYSTEMS: checks the whole pipeline (~8 min)
+	$(PY) eval/harness.py run --faults $(SMOKE_FAULT) --repeats 1 --systems $(SYSTEMS) --allow-model-alias
+	$(PY) eval/report.py
+
+eval-controls: ## No-fault controls only: does any system invent an incident on a healthy shop? (N=3)
+	$(PY) eval/harness.py run --faults none --controls $(or $(N),3) --systems $(SYSTEMS)
 	$(PY) eval/report.py
 
 report: ## Print the table for the latest batch

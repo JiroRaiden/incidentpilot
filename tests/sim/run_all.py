@@ -108,6 +108,17 @@ def main() -> int:
         step("make analyze: failure-analysis draft", r.returncode == 0 and "Failure analysis" in r.stdout,
              r.stderr[-400:])
 
+        before_controls = set((ROOT / "eval" / "results").glob("*"))
+        r = run("eval/harness.py", "run", "--faults", "none", "--controls", "1", "--systems", "p0,b0,b1",
+                timeout=300)
+        new = sorted(set((ROOT / "eval" / "results").glob("*")) - before_controls)
+        rows = [json.loads(line) for line in (new[-1] / "runs.jsonl").read_text().splitlines()] if new else []
+        report = run("eval/report.py")
+        step("make eval-controls: every system ran on the healthy cluster, report shows false alarms",
+             r.returncode == 0 and {row.get("split") for row in rows} == {"control"} and len(rows) == 3
+             and "False alarms on a healthy cluster" in report.stdout,
+             r.stdout[-800:] + r.stderr[-800:] + report.stdout[-400:])
+
         r = run("faults/inject.py", "inject", "redis-cart-down")
         step("make fault-inject: fault active", r.returncode == 0 and deployment("redis-cart")["spec"]["replicas"] == 0,
              r.stdout[-400:] + r.stderr[-400:])

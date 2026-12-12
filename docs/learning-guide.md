@@ -597,7 +597,7 @@ Each entry says: **What** it is, **Why** it exists and lives there, **Look at** 
 - **Why:** catches what `kubectl` or `helm` would reject, before a 15-minute `make cluster`.
 
 #### `tests/sim/` — `backends.py`, `kubectl`, `oracle.py`, `run_cli.py`, `run_all.py`, `service_check.py`
-- **What:** `make sim`. `backends.py` is one HTTP server that speaks the real Prometheus, Loki, Jaeger, Alertmanager and Kubernetes APIs over a shared fake world (with one fault: redis-cart scaled to zero). `kubectl` is a stand-in script. `oracle.py` holds scripted stand-in models that follow a fixed investigation plan. `run_cli.py` runs a real CLI with sleeps shortened and the model replaced. `run_all.py` runs 25 steps end to end: inject, alert, every system, scoring, report, proposal, approval, execution. `service_check.py` drives the deployed service's real factory.
+- **What:** `make sim`. `backends.py` is one HTTP server that speaks the real Prometheus, Loki, Jaeger, Alertmanager and Kubernetes APIs over a shared fake world (with one fault: redis-cart scaled to zero). `kubectl` is a stand-in script. `oracle.py` holds scripted stand-in models that follow a fixed investigation plan. `run_cli.py` runs a real CLI with sleeps shortened and the model replaced. `run_all.py` runs 26 steps end to end: inject, alert, every system, scoring, report, no-fault controls, proposal, approval, execution. `service_check.py` drives the deployed service's real factory.
 - **What it found:** the three bugs in `docs/failure-log.md` (the `pods/log` subresource, the pre-filter window, scale to zero).
 - **What it can't prove:** real Chaos Mesh effects, real Gemini behaviour, real cloud resources.
 

@@ -43,6 +43,27 @@ def test_investigation_assigns_ids_records_and_enforces_limit():
     assert inv.output_of("c1") == first and inv.output_of("c9") is None
 
 
+def test_identical_call_within_a_minute_reuses_the_result():
+    clock = {"t": NOW}
+    inv = Investigation(backends=backends(), now=lambda: clock["t"])
+    fetched = []
+
+    def fetch():
+        fetched.append(1)
+        return "pods: all ready"
+
+    first = inv.call("get_cluster_state", {"namespace": "boutique"}, fetch)
+    clock["t"] += 20
+    again = inv.call("get_cluster_state", {"namespace": "boutique"}, fetch)
+    assert len(fetched) == 1 and len(inv.calls) == 1             # not fetched, no new call id
+    assert again.startswith("(identical to [c1] from 20s ago") and again.endswith(first)
+    assert inv.cache["repeated_calls"] == 1
+    inv.call("get_cluster_state", {"namespace": "other"}, fetch)  # different arguments: a real call
+    clock["t"] += 61
+    inv.call("get_cluster_state", {"namespace": "boutique"}, fetch)  # older than a minute: fetched again
+    assert len(fetched) == 3 and [c.call_id for c in inv.calls] == ["c1", "c2", "c3"]
+
+
 def test_service_of_pod():
     assert service_of_pod("paymentservice-5d8f9c7b6d-x2x9z") == "paymentservice"
     assert service_of_pod("redis-cart-7667674fc7-4bbhq") == "redis-cart"
@@ -156,6 +177,22 @@ def test_cluster_state_shows_waiting_oom_and_hides_chaos_events():
     assert "loadgenerator" not in text and "NetworkChaos" not in text and "Successfully apply" not in text
     with pytest.raises(ValueError, match="only namespace"):
         cluster_state(backends(kube=kube), "observability", NOW)
+
+
+def test_cluster_state_separates_old_events_from_current_ones():
+    probe = {"type": "Warning", "reason": "Unhealthy", "message": "Readiness probe failed: timeout",
+             "involvedObject": {"kind": "Pod", "name": "productcatalogservice-x", "apiVersion": "v1"}}
+    kube = FakeKube(pods=[pod("productcatalogservice-5d8f9c7b6d-aaaaa", restarts=13)],
+                    events=[{**probe, "lastTimestamp": iso(NOW - 35 * 60)}])
+    text = cluster_state(backends(kube=kube), "boutique", NOW)
+    current, _, older = text.partition("Older notable events")
+    assert "in the last 10 min" in current and "  none" in current
+    assert "Readiness probe failed" not in current
+    assert "may have recovered" in older and "Readiness probe failed" in older
+
+    kube._events = [{**probe, "lastTimestamp": iso(NOW - 30)}]
+    text = cluster_state(backends(kube=kube), "boutique", NOW)
+    assert "Older notable events" not in text and "Readiness probe failed" in text
 
 
 def test_recent_changes_diffs_the_rollout():

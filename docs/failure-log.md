@@ -108,3 +108,27 @@ clear message, after cleaning up the fault and keeping the rows already written.
 The quota itself needs a paid tier (or a model with a larger free quota) for the benchmark.
 **Lesson:** external limits are part of the design. Find a service's quotas before planning a
 run that depends on it, and make long jobs fail fast and keep partial results.
+
+## 2026-12-12 · Agents diagnosed an incident on a healthy cluster
+
+**Expected:** with no fault active, every system says nothing is wrong.
+**Happened:** a fault had expired 17 minutes before `make diagnose` (Chaos Mesh `duration: 15m`),
+and a second run had no fault at all. P0 and B0 answered "unsure". B1 and B2 both diagnosed
+"productcatalogservice readiness failure" with confidence 0.85-0.95; B2 proposed a rollback
+and its critic accepted on the second attempt. Their own evidence said `ready 1/1`,
+`last terminated ... 28m ago`. B2 also called get_cluster_state 7 times and
+list_recent_changes 7 times: the cluster specialist kept asking for "the deployment YAML",
+which no tool shows.
+**Cause:** (1) with no alert, the prompt said "users report that the shop is misbehaving",
+so the agents went looking for something to blame; (2) get_cluster_state listed 30-minute-old
+probe failures next to current events, with the age in one narrow column; (3) nothing told the
+agents to check that a problem is happening now; (4) the benchmark had no runs without a
+fault, so this failure could never show up in the numbers.
+**Fix:** neutral no-alert text ("No alert is firing. Health check requested ..."); events split
+into "last 10 min" and "older, may have recovered"; every system's instructions say to judge
+the system as it is now, and the critic rejects history-only evidence; an identical tool call
+within 60 s returns the earlier result under its original id; specialists say when their tools
+can't answer and the orchestrator doesn't re-ask; `make eval` starts with no-fault control
+runs and the report shows each system's false-alarm rate.
+**Lesson:** a benchmark made only of faults rewards always finding one. Measure the "nothing is
+wrong" case, and check whether the prompt presupposes the answer.

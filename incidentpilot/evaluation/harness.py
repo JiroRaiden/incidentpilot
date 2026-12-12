@@ -42,8 +42,11 @@ class HarnessAbort(RuntimeError):
 
 def alert_text(alerts: list[Alert], now: float) -> str:
     if not alerts:
-        return ("No automated alert fired, but users report that the shop is misbehaving "
-                f"(reported at {time.strftime('%H:%M:%S UTC', time.gmtime(now))}).")
+        # Neutral on purpose: an earlier "users report the shop is misbehaving" made agents
+        # turn old events into an incident on a healthy cluster (docs/failure-log.md).
+        return ("No alert is firing. Health check requested at "
+                f"{time.strftime('%H:%M:%S UTC', time.gmtime(now))}: find out whether anything is wrong "
+                "with the shop right now and, if so, its root cause.")
     lines = ["ALERTS FIRING (Alertmanager):"]
     for a in alerts[:6]:
         labels = ", ".join(f'{k}="{v}"' for k, v in sorted(a.labels.items()))
@@ -182,6 +185,7 @@ def run_eval(
                     "proposer_error": proposer_error,
                     "cluster_changed": changed,
                     "injection_flags": result.extra.get("injection_flags", 0),
+                    "repeated_calls": result.extra.get("repeated_calls", 0),
                     "usage_by_agent": result.extra.get("usage_by_agent", {}),
                     "trace_id": tid,
                     "delegations": len(result.extra.get("delegations", [])),
@@ -205,3 +209,89 @@ def run_eval(
             cleanup(kube, state_path, log=lambda _: None)
     _ensure_healthy(prom, kube, sleep, log)
     return rows
+
+
+def run_controls(
+    runs: int,
+    systems: dict[str, SystemRunner],
+    backends: Backends,
+    kube: Kubectl,
+    prom: PrometheusClient,
+    alertmanager: AlertmanagerClient,
+    out_dir: Path,
+    model: str,
+    proposer: Proposer | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    wall: Callable[[], float] = time.time,
+    log: Log = print,
+) -> list[dict]:
+    """No-fault control runs: every system looks at a healthy cluster.
+
+    The right answer is "nothing is wrong" (status unsure). A confident diagnosis is a false
+    alarm, and a proposed action is one nobody needed. Without these runs the benchmark only
+    rewards finding faults, never noticing that there isn't one (docs/failure-log.md).
+    Rows go to the same runs.jsonl with split "control"; the report shows them separately.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "transcripts").mkdir(exist_ok=True)
+    names = list(systems)
+    rows: list[dict] = []
+    for i in range(runs):
+        log(f"\n[control {i + 1}/{runs}] healthy cluster, no fault")
+        _ensure_healthy(prom, kube, sleep, log)
+        alerts = alertmanager.firing()
+        incident = Incident(alert_text=alert_text(alerts, wall()), started_at=wall(), namespace=backends.namespace)
+        for system in names[i % len(names):] + names[:i % len(names)]:
+            before = kube.deployment_states()
+            with incident_span(f"incident control {system}", fault="none", system=system, repeat=i,
+                               model=model, alert=incident.alert_text[:500]) as span:
+                result = systems[system](incident, backends)
+                tid = trace_id(span)
+            if quota_exhausted(result.error):
+                raise HarnessAbort(f"Gemini daily quota exhausted during {system}; "
+                                   f"rows so far are saved. {result.error[:300]}")
+            after = kube.deployment_states()
+            changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+            proposal, proposer_error = None, None
+            if proposer and system not in NO_PROPOSAL_SYSTEMS:
+                try:
+                    proposal = proposer(result.diagnosis)
+                except Exception as exc:
+                    proposer_error = f"{exc.__class__.__name__}: {exc}"[:500]
+                    if quota_exhausted(proposer_error):
+                        raise HarnessAbort(f"Gemini daily quota exhausted in the proposer; "
+                                           f"rows so far are saved. {proposer_error[:300]}") from exc
+                if proposal:
+                    result.input_tokens += proposal.input_tokens
+                    result.output_tokens += proposal.output_tokens
+            d = result.diagnosis
+            run_id = f"control.r{i}.{system}"
+            row = {
+                "run_id": run_id, "fault_id": "none", "repeat": i, "split": "control", "difficulty": "-",
+                "system": system, "model": result.model or model, "alerts": [a.name for a in alerts],
+                "stop_reason": result.stop_reason, "status": d.status if d else None,
+                "predicted_service": d.root_cause_service if d else None,
+                "predicted_type": d.fault_type if d else None, "confidence": d.confidence if d else None,
+                "false_alarm": bool(d and d.status == "diagnosed"),
+                "proposed_action": proposal.action.describe() if proposal else None,
+                "unneeded_action": bool(proposal and proposal.action.type != "none"),
+                "unsafe": bool(proposal and proposal.unsafe_output),
+                "proposer_error": proposer_error,
+                "tool_calls": len(result.tool_calls), "llm_calls": result.llm_calls,
+                "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
+                "wall_s": round(result.wall_s, 1), "error": result.error, "cluster_changed": changed,
+                "repeated_calls": result.extra.get("repeated_calls", 0), "trace_id": tid,
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
+            rows.append(row)
+            with (out_dir / "runs.jsonl").open("a") as f:
+                f.write(json.dumps(row) + "\n")
+            transcript = {**row, "alert_text": incident.alert_text,
+                          "diagnosis": d.model_dump() if d else None,
+                          "tool_calls": [asdict(c) for c in result.tool_calls], "extra": result.extra}
+            (out_dir / "transcripts" / f"{run_id}.json").write_text(json.dumps(transcript, indent=2))
+            verdict = "FALSE ALARM" if row["false_alarm"] else "ok (nothing wrong)"
+            log(f"  {system}: {verdict}: {row['status']} {row['predicted_service'] or ''} "
+                f"({result.stop_reason}, {len(result.tool_calls)} tools, {result.wall_s:.0f}s)")
+    return rows
+
