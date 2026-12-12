@@ -140,6 +140,25 @@ def test_recording_rules_use_spanmetrics_names():
     assert metrics == {f"{prefix}_calls_total", f"{prefix}_duration_{unit}_bucket"}
 
 
+def test_recording_rules_ignore_grpc_health_checks():
+    # Kubelet gRPC probes are traced; counted as traffic they diluted checkout's error ratio
+    # to 47% while every order failed (docs/failure-log.md). Every raw selector must drop them.
+    rule = next(d for d in MONITORING if d["kind"] == "PrometheusRule")
+    exprs = " ".join(r["expr"] for g in rule["spec"]["groups"] for r in g["rules"])
+    selectors = re.findall(r"traces_span_metrics_\w+\{([^}]*)\}", exprs)
+    assert selectors
+    pattern = re.compile(r'span_name!~"([^"]+)"')
+    for sel in selectors:
+        found = pattern.search(sel)
+        assert found, sel
+        health = re.compile(found.group(1))
+        assert health.fullmatch("grpc.health.v1.Health/Check")
+        assert health.fullmatch("/grpc.health.v1.Health/Check")       # Python services
+        assert health.fullmatch("grpc.grpc.health.v1.Health/Check")   # Node.js services
+        assert not health.fullmatch("hipstershop.CheckoutService/PlaceOrder")
+        assert not health.fullmatch("grpc.hipstershop.PaymentService/Charge")
+
+
 def test_podmonitor_matches_collector_pod_and_port():
     pm = next(d for d in MONITORING if d["kind"] == "PodMonitor")
     labels = pm["spec"]["selector"]["matchLabels"]

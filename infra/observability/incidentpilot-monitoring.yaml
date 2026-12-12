@@ -34,17 +34,25 @@ spec:
     - name: incidentpilot.red
       interval: 15s
       rules:
+        # Every rule below drops gRPC health checks: grpc.health.v1.Health/Check, named with
+        # a "/" prefix by Python services and a "grpc." prefix by Node.js services (payment,
+        # currency), hence the leading ".*". The kubelet probes each gRPC service every few
+        # seconds and those calls are traced too, so on quiet services they outnumber real
+        # traffic: checkout with every order failing showed a 47% error ratio, and
+        # payment never looked idle. The frontend's HTTP probe can't be told apart by
+        # span name ("GET"), but its real traffic is far larger.
         - record: incidentpilot:service_requests:rate1m
           expr: |
             sum by (service_name) (
-              rate(traces_span_metrics_calls_total{span_kind="SPAN_KIND_SERVER"}[1m])
+              rate(traces_span_metrics_calls_total{span_kind="SPAN_KIND_SERVER", span_name!~".*grpc[.]health[.]v1[.]Health/.*"}[1m])
             )
         - record: incidentpilot:service_errors:rate1m
           # `or ... * 0` gives a 0 series for services with no errors at all;
           # without it the error ratio below would be missing, not zero.
           expr: |
             sum by (service_name) (
-              rate(traces_span_metrics_calls_total{span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_ERROR"}[1m])
+              rate(traces_span_metrics_calls_total{span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_ERROR",
+                                           span_name!~".*grpc[.]health[.]v1[.]Health/.*"}[1m])
             )
             or
             incidentpilot:service_requests:rate1m * 0
@@ -57,7 +65,8 @@ spec:
           expr: |
             histogram_quantile(0.95,
               sum by (service_name, le) (
-                rate(traces_span_metrics_duration_milliseconds_bucket{span_kind="SPAN_KIND_SERVER"}[1m])
+                rate(traces_span_metrics_duration_milliseconds_bucket{span_kind="SPAN_KIND_SERVER",
+                                                       span_name!~".*grpc[.]health[.]v1[.]Health/.*"}[1m])
               )
             )
 

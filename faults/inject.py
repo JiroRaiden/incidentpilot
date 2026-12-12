@@ -87,11 +87,12 @@ def cmd_run(args, faults) -> int:
             print("stopping: the cluster is not in a known state. Fix it (make reset) and re-run.")
             break
 
-    print(f"\n{'fault':<32}{'status':<16}{'symptoms after':>15}{'recovered after':>17}")
+    width = max([len("fault"), *(len(r.fault_id) for r in results)]) + 2
+    print(f"\n{'fault':<{width}}{'status':<16}{'symptoms after':>15}{'recovered after':>17}")
     for r in results:
         sym = f"{r.symptoms_after_s:.0f}s" if r.symptoms_after_s is not None else "-"
         rec = f"{r.recovered_after_s:.0f}s" if r.recovered_after_s is not None else "-"
-        print(f"{r.fault_id:<32}{r.status:<16}{sym:>15}{rec:>17}")
+        print(f"{r.fault_id:<{width}}{r.status:<16}{sym:>15}{rec:>17}")
     print(f"\nlogged to {RUNS_LOG}")
     return 0 if all(r.status == "ok" for r in results) else 1
 

@@ -66,3 +66,27 @@ means "no traces". v3 GET has no tag filter, so `errors_only` filters in the cli
 fetching more traces. Tests and the simulator speak v3.
 **Lesson:** mocks encode your assumptions about an API; only the real thing tests them.
 Build on documented, stable APIs, and pin versions so upgrades are deliberate.
+
+## 2026-12-12 · `make faults-check`: three checkout→payment faults showed no symptoms
+
+**Expected:** all 17 faults show their symptoms within 4 minutes and recover.
+**Happened:** 14 passed; `checkout-bad-payment-address` (and its `-injected` twin) and
+`checkout-payment-partition` timed out with `no_symptoms`. All 17 recovered cleanly.
+**Investigation:** injected each by hand and queried the raw span counters.
+The faults themselves worked: the frontend logged `failed to charge card ... dial tcp
+...:50052: i/o timeout` (the Service has no port 50052, so connection attempts are dropped,
+not refused), every `PlaceOrder` server span in 3 minutes had status ERROR, and Chaos Mesh
+reported the partition `AllInjected`. Yet checkout's error ratio read **0.471**, and
+payment's request rate stayed at **0.18/s** during the partition.
+**Cause:** the recording rules counted every SERVER span, including
+`grpc.health.v1.Health/Check`. The kubelet probes each gRPC service every few seconds and
+those calls are traced. On checkout, 36 health checks against 32 failed orders in 3 minutes
+pulled the error ratio under 50%; on payment, health checks alone kept it from ever looking
+idle.
+**Fix:** every recording rule drops `span_name=~".*grpc[.]health[.]v1[.]Health/.*"`; a test
+enforces it. The first version matched only an optional "/" prefix (Python) and fixed the two
+checkout faults, but the partition still failed: Node.js services (payment, currency) name
+spans `grpc.<service>/<method>`, so payment's health checks were still counted. This also corrects what the agents see: error
+ratios and request rates for quiet services were diluted everywhere, not just in these faults.
+**Lesson:** a metric is only as good as its definition of "a request". Check what the
+denominator counts before trusting a ratio.

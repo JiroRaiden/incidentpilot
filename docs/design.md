@@ -50,6 +50,11 @@ logs and pod state. This is a realistic gap, worth naming in the write-up.
 but costs about 1 GB more memory and adds a whole system to learn. Scraping
 the load generator's Locust stats only gives frontend-level numbers.
 
+**Health checks excluded.** The rules ignore `grpc.health.v1.Health/*` server spans, whatever
+prefix the language's instrumentation adds:
+kubelet probes are traced, and on low-traffic services they outnumbered real calls
+(`docs/failure-log.md`, 2026-12-12).
+
 ## D3 · Alloy reads logs through the Kubernetes API (Phase 1)
 
 **Decision.** `loki.source.kubernetes` (the API that `kubectl logs` uses), one
