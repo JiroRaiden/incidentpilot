@@ -3,7 +3,7 @@
 One HTTP server, one shared state, five backends under path prefixes:
   /prom   Prometheus HTTP API (a small PromQL subset: the queries IncidentPilot sends)
   /loki   Loki query API
-  /jaeger Jaeger query API
+  /jaeger Jaeger query API v3 (OTLP JSON)
   /am     Alertmanager v2 API
   /k8s    Kubernetes API (reader GETs, executor PATCHes)
   /control  used by the stand-in kubectl (fault engine) to read and change state
@@ -21,6 +21,7 @@ import json
 import re
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -223,25 +224,26 @@ def log_lines(world: World, app: str, t: float) -> list[str]:
     return [json.dumps({"message": f"{app} handled request", "severity": "info"})]
 
 
-def traces(world: World, service: str, start_us: int, end_us: int, errors_only: bool) -> list[dict]:
+def traces(world: World, service: str, end_us: int) -> dict:
+    """Five frontend traces in Jaeger API v3 form (OTLP JSON): frontend GET / calling cart."""
     bad = world.broken(end_us / 1e6)
-    if errors_only and not bad:
-        return []
-    out = []
+    status = {"code": 2, "message": "rpc error: code = FailedPrecondition desc = Can't access cart storage."} \
+        if bad else {}
+    spans = []
     for i in range(5):
         st = end_us - (i + 1) * 2_000_000
-        err = [{"key": "error", "type": "bool", "value": True},
-               {"key": "otel.status_description", "type": "string",
-                "value": "rpc error: code = FailedPrecondition desc = Can't access cart storage."}] if bad else []
-        out.append({"traceID": f"t{i}{int(bad)}", "processes": {"p1": {"serviceName": "frontend"}},
-                    "spans": [
-                        {"spanID": "a", "operationName": "GET /", "processID": "p1", "startTime": st,
-                         "duration": 9000 if not bad else 5_100_000, "references": [], "tags": err},
-                        {"spanID": "b", "operationName": "hipstershop.CartService/GetCart", "processID": "p1",
-                         "startTime": st + 100, "duration": 3000 if not bad else 5_000_000,
-                         "references": [{"refType": "CHILD_OF", "spanID": "a"}],
-                         "tags": [{"key": "span.kind", "type": "string", "value": "client"}, *err]}]})
-    return out
+        trace_id = f"{i + 1:02x}{int(bad):02x}" * 8
+        root = {"traceId": trace_id, "spanId": f"{i + 1:02x}" * 8, "name": "GET /", "kind": 2,
+                "startTimeUnixNano": str(st * 1000),
+                "endTimeUnixNano": str((st + (9000 if not bad else 5_100_000)) * 1000), "status": status}
+        call = {"traceId": trace_id, "spanId": f"{i + 1:02x}" * 7 + "ff", "parentSpanId": root["spanId"],
+                "name": "hipstershop.CartService/GetCart", "kind": 3,
+                "startTimeUnixNano": str((st + 100) * 1000),
+                "endTimeUnixNano": str((st + 100 + (3000 if not bad else 5_000_000)) * 1000), "status": status}
+        spans += [root, call]
+    return {"resourceSpans": [{
+        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "frontend"}}]},
+        "scopeSpans": [{"scope": {"name": "frontend"}, "spans": spans}]}]}
 
 
 # --- HTTP ------------------------------------------------------------------------------------
@@ -313,11 +315,11 @@ def make_handler(world: World):
                 return self._json({"status": "success", "data": {"resultType": "streams", "result": streams}})
             if p.startswith("/loki/loki/api/v1/label/"):
                 return self._json({"status": "success", "data": SERVICES})
-            if p == "/jaeger/api/services":
-                return self._json({"data": TRACED + ["jaeger"]})
-            if p == "/jaeger/api/traces":
-                errors_only = "error" in qs.get("tags", "")
-                return self._json({"data": traces(world, qs["service"], int(qs["start"]), int(qs["end"]), errors_only)})
+            if p == "/jaeger/api/v3/services":
+                return self._json({"services": TRACED + ["jaeger"]})
+            if p == "/jaeger/api/v3/traces":
+                end = datetime.fromisoformat(qs["query.startTimeMax"]).timestamp()
+                return self._json({"result": traces(world, qs["query.serviceName"], int(end * 1e6))})
             if p == "/am/api/v2/alerts":
                 if world.redis_down_since:
                     return self._json([{"labels": {"alertname": "ServiceHighErrorRate", "service_name": "frontend",

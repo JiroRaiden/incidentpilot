@@ -38,12 +38,18 @@ PROM_ANSWERS = {
     'ALERTS{alertstate="firing", source="incidentpilot"}': vector(),
 }
 
-TRACE = {"traceID": "t1", "processes": {"p1": {"serviceName": "frontend"}, "p2": {"serviceName": "cartservice"}},
-         "spans": [
-             {"spanID": "a", "operationName": "GET /cart", "processID": "p1", "startTime": 1, "duration": 9000,
-              "references": [], "tags": []},
-             {"spanID": "b", "operationName": "GetCart", "processID": "p2", "startTime": 2, "duration": 4000,
-              "references": [{"refType": "CHILD_OF", "spanID": "a"}], "tags": []}]}
+def _span(service, span_id, parent, name, start_ns, end_ns):
+    span = {"traceId": "a1" * 16, "spanId": span_id, "name": name, "kind": 2,
+            "startTimeUnixNano": str(start_ns), "endTimeUnixNano": str(end_ns)}
+    if parent:
+        span["parentSpanId"] = parent
+    return {"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service}}]},
+            "scopeSpans": [{"spans": [span]}]}
+
+
+# Jaeger API v3 (OTLP JSON): one trace, frontend calling cartservice.
+TRACE = {"resourceSpans": [_span("frontend", "0a" * 8, None, "GET /cart", 1000, 9_001_000),
+                           _span("cartservice", "0b" * 8, "0a" * 8, "GetCart", 2000, 4_002_000)]}
 
 
 def mock_healthy_stack():
@@ -58,8 +64,9 @@ def mock_healthy_stack():
         "status": "success", "data": {"resultType": "streams", "result": [
             {"stream": {"app": "frontend"}, "values": [["5", "request complete"]]}]}}))
     respx.get("http://j/").mock(return_value=httpx.Response(200))
-    respx.get("http://j/api/services").mock(return_value=httpx.Response(200, json={"data": ["frontend", "jaeger"]}))
-    respx.get("http://j/api/traces").mock(return_value=httpx.Response(200, json={"data": [TRACE]}))
+    respx.get("http://j/api/v3/services").mock(return_value=httpx.Response(200, json={
+        "services": ["frontend", "jaeger"]}))
+    respx.get("http://j/api/v3/traces").mock(return_value=httpx.Response(200, json={"result": TRACE}))
 
 
 @respx.mock

@@ -75,6 +75,11 @@ load generator running. Traces only need to cover one evaluation run
 **Rejected.** The Jaeger Helm chart; for a single binary with one config file
 it adds more indirection than it removes.
 
+**Querying.** IncidentPilot reads traces through Jaeger's stable **API v3**
+(OTLP JSON), not the internal `/api/*` JSON the UI once used, which Jaeger 2.23
+no longer serves (see `docs/failure-log.md`, 2026-12-12). Grafana's Jaeger data
+source may still call the old API, so for traces use the Jaeger UI directly.
+
 ## D5 · Pin everything that can drift
 
 Online Boutique (v0.10.7, vendored into `infra/app/upstream/`), Helm charts

@@ -3,7 +3,7 @@ import pytest
 import respx
 
 from incidentpilot.backends import BackendError, JaegerClient, LokiClient, PrometheusClient
-from incidentpilot.backends.jaeger import parse_trace
+from incidentpilot.backends.jaeger import parse_traces
 from incidentpilot.timeutil import TimeRange, parse_window
 
 PROM = "http://prom.test"
@@ -89,24 +89,39 @@ def test_loki_rejects_metric_queries():
         LokiClient(LOKI).query_range('rate({app="x"}[1m])', TimeRange(1, 2))
 
 
-RAW_TRACE = {
-    "traceID": "abc123",
-    "processes": {"p1": {"serviceName": "frontend"}, "p2": {"serviceName": "checkoutservice"},
-                  "p3": {"serviceName": "paymentservice"}},
-    "spans": [
-        {"spanID": "s2", "operationName": "PlaceOrder", "processID": "p2", "startTime": 110, "duration": 40000,
-         "references": [{"refType": "CHILD_OF", "spanID": "s1"}], "tags": []},
-        {"spanID": "s1", "operationName": "POST /cart/checkout", "processID": "p1", "startTime": 100,
-         "duration": 52000, "references": [], "tags": [{"key": "http.status_code", "value": 500}]},
-        {"spanID": "s3", "operationName": "Charge", "processID": "p3", "startTime": 120, "duration": 30000,
-         "references": [{"refType": "CHILD_OF", "spanID": "s2"}],
-         "tags": [{"key": "otel.status_code", "value": "ERROR"}]},
-    ],
-}
+# Jaeger API v3 answers in OTLP JSON: spans grouped by service (resource), ids in hex,
+# times in nanoseconds, kind and status as enum numbers. Times below are in nanoseconds.
+T1, T2 = "0af7651916cd43dd8448eb211c80319c", "4bf92f3577b34da6a3ce929d0e0e4736"
 
 
-def test_parse_trace_root_errors_and_tree():
-    trace = parse_trace(RAW_TRACE)
+def _svc(name, *spans):
+    return {"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": name}}]},
+            "scopeSpans": [{"scope": {"name": "x"}, "spans": list(spans)}]}
+
+
+def _sp(trace, span, parent, name, start_us, dur_us, kind=2, error=False, **attrs):
+    out = {"traceId": trace, "spanId": span, "name": name, "kind": kind,
+           "startTimeUnixNano": str(start_us * 1000), "endTimeUnixNano": str((start_us + dur_us) * 1000),
+           "attributes": [{"key": k, "value": {"intValue": str(v)} if isinstance(v, int) else {"stringValue": v}}
+                          for k, v in attrs.items()],
+           "status": {"code": 2, "message": "card declined"} if error else {}}
+    if parent:
+        out["parentSpanId"] = parent
+    return out
+
+
+OTLP_RESULT = {"resourceSpans": [
+    _svc("checkoutservice", _sp(T1, "00f067aa0ba902b2", "00f067aa0ba902b1", "PlaceOrder", 110, 40000)),
+    _svc("frontend", _sp(T1, "00f067aa0ba902b1", None, "POST /cart/checkout", 100, 52000, **{"http.status_code": 500}),
+         _sp(T2, "00f067aa0ba902c1", None, "GET /", 900, 5000)),
+    _svc("paymentservice", _sp(T1, "00f067aa0ba902b3", "00f067aa0ba902b2", "Charge", 120, 30000, error=True)),
+]}
+
+
+def test_parse_traces_groups_by_trace_and_builds_the_tree():
+    traces = parse_traces(OTLP_RESULT)
+    assert [t.trace_id for t in traces] == [T1, T2]
+    trace = traces[0]
     assert trace.root.service == "frontend"
     assert trace.services == ["checkoutservice", "frontend", "paymentservice"]
     assert trace.has_error and trace.duration_ms == 52.0
@@ -115,12 +130,53 @@ def test_parse_trace_root_errors_and_tree():
         "  checkoutservice: PlaceOrder  40.0 ms",
         "    paymentservice: Charge  30.0 ms  ERROR",
     ]
+    charge = next(s for s in trace.spans if s.operation == "Charge")
+    assert charge.tags["otel.status_description"] == "card declined" and charge.tags["span.kind"] == "server"
+    assert next(s for s in trace.spans if s.service == "frontend").tags["http.status_code"] == 500
+
+
+def test_parse_traces_accepts_base64_ids_and_enum_names():
+    raw = {"resourceSpans": [_svc("frontend", {
+        "traceId": "CvdlGRbNQ92ESOshHIAxnA==", "spanId": "APBnqgupArE=", "name": "GET /",
+        "kind": "SPAN_KIND_CLIENT", "startTimeUnixNano": "1000", "endTimeUnixNano": "3001000",
+        "status": {"code": "STATUS_CODE_ERROR"}})]}
+    (trace,) = parse_traces(raw)
+    assert trace.trace_id == T1 and trace.spans[0].span_id == "00f067aa0ba902b1"
+    assert trace.spans[0].tags["span.kind"] == "client" and trace.has_error and trace.duration_ms == 3.0
 
 
 @respx.mock
-def test_jaeger_find_traces_error_filter():
-    route = respx.get(f"{JAEGER}/api/traces").mock(return_value=httpx.Response(200, json={"data": [RAW_TRACE]}))
-    traces = JaegerClient(JAEGER).find_traces("frontend", TimeRange(1, 2), errors_only=True)
-    assert traces[0].trace_id == "abc123"
+def test_jaeger_services_uses_v3():
+    respx.get(f"{JAEGER}/api/v3/services").mock(return_value=httpx.Response(200, json={
+        "services": ["jaeger", "frontend", "checkoutservice"]}))
+    assert JaegerClient(JAEGER).services() == ["checkoutservice", "frontend", "jaeger"]
+
+
+@respx.mock
+def test_jaeger_find_traces_v3_params_and_error_filter():
+    route = respx.get(f"{JAEGER}/api/v3/traces").mock(return_value=httpx.Response(200, json={"result": OTLP_RESULT}))
+    traces = JaegerClient(JAEGER).find_traces("frontend", TimeRange(1, 2), limit=4, errors_only=True,
+                                              min_duration_ms=250)
+    assert [t.trace_id for t in traces] == [T1]          # T2 has no error span, filtered in the client
     params = route.calls.last.request.url.params
-    assert params["tags"] == '{"error": "true"}' and params["start"] == "1000000"
+    assert params["query.serviceName"] == "frontend"
+    assert params["query.startTimeMin"] == "1970-01-01T00:00:01.000000Z"
+    assert params["query.startTimeMax"] == "1970-01-01T00:00:02.000000Z"
+    assert params["query.searchDepth"] == "20" and params["query.durationMin"] == "0.250s"
+
+
+@respx.mock
+def test_jaeger_no_match_is_an_empty_list_not_an_error():
+    # Jaeger v3 answers a search that matched nothing with 404 "No traces found".
+    respx.get(f"{JAEGER}/api/v3/traces").mock(return_value=httpx.Response(404, json={
+        "error": {"grpcCode": 5, "httpCode": 404, "message": "No traces found"}}))
+    assert JaegerClient(JAEGER).find_traces("frontend", TimeRange(1, 2)) == []
+
+
+@respx.mock
+def test_jaeger_get_trace_v3_and_not_found():
+    respx.get(f"{JAEGER}/api/v3/traces/{T1}").mock(return_value=httpx.Response(200, json={"result": OTLP_RESULT}))
+    assert JaegerClient(JAEGER).get_trace(T1).trace_id == T1
+    respx.get(f"{JAEGER}/api/v3/traces/{T2}").mock(return_value=httpx.Response(404, json={"error": {}}))
+    with pytest.raises(BackendError, match="not found"):
+        JaegerClient(JAEGER).get_trace(T2)

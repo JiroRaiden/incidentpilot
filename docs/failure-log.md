@@ -48,3 +48,21 @@ soon after onset the agent actually runs.
 (`direction="down"`). redis-cart now appears in the ranking; P0 still ranks the loud
 symptoms first, which is the honest statistics-only baseline.
 **Lesson:** absence of data is a signal; ask what a fault makes disappear, not only what it makes spike.
+
+## 2026-12-12 · First real cluster: `make verify` couldn't query Jaeger
+
+**Expected:** `make verify` lists the services sending traces and finds one end-to-end trace.
+**Happened:** on the first real `make cluster` (kind, Kubernetes v1.37), every other check
+passed but `jaeger query` failed: `HTTP 404 from /api/services: 404 page not found`.
+Probing by hand: the UI answered 200, `/api/services` 404, `/api/v3/services` 200 with all
+7 traced services.
+**Cause:** the client used Jaeger's `/api/*` JSON, which the Jaeger UI used to call. Jaeger
+documents it as internal and unofficial, subject to change, and 2.23 no longer serves it.
+The offline tests and the simulator mocked that same old API, so they couldn't catch it.
+**Fix:** `backends/jaeger.py` now uses the stable v3 API (`/api/v3/services`,
+`/api/v3/traces`, `/api/v3/traces/{id}`): OTLP JSON parsed into the same `Span`/`Trace`
+objects, so the tools didn't change. A search that matches nothing answers 404 and now
+means "no traces". v3 GET has no tag filter, so `errors_only` filters in the client after
+fetching more traces. Tests and the simulator speak v3.
+**Lesson:** mocks encode your assumptions about an API; only the real thing tests them.
+Build on documented, stable APIs, and pin versions so upgrades are deliberate.

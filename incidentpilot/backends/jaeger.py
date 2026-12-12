@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from ..timeutil import TimeRange
@@ -67,44 +71,112 @@ class Trace:
         return lines
 
 
-def _is_error(tags: dict[str, Any]) -> bool:
-    # OTel span status arrives in Jaeger as tags: otel.status_code=ERROR, error=true
-    return tags.get("error") in (True, "true") or str(tags.get("otel.status_code", "")).upper() == "ERROR"
+# --- OTLP JSON (Jaeger API v3) -> Span / Trace -------------------------------------------
+#
+# Jaeger's v3 HTTP API returns {"result": TracesData}, the OpenTelemetry (OTLP) JSON format:
+#   resourceSpans[] -> resource.attributes (service.name) + scopeSpans[] -> spans[]
+# A search returns the spans of every matching trace mixed together, so they are grouped by
+# traceId. The parser accepts the encodings OTLP JSON allows (hex or base64 ids, enum values as
+# numbers or names) so a Jaeger upgrade can't silently break it again.
+
+SPAN_KINDS = {1: "internal", 2: "server", 3: "client", 4: "producer", 5: "consumer"}
+STATUS_ERROR = 2
 
 
-def parse_trace(raw: dict[str, Any]) -> Trace:
-    processes = raw.get("processes", {})
-    spans = []
-    for s in raw.get("spans", []):
-        tags = {t["key"]: t.get("value") for t in s.get("tags", [])}
-        parent = next(
-            (r["spanID"] for r in s.get("references", []) if r.get("refType") == "CHILD_OF"), None
-        )
-        spans.append(
-            Span(
-                span_id=s["spanID"],
-                parent_id=parent,
-                service=processes.get(s.get("processID"), {}).get("serviceName", "unknown"),
-                operation=s.get("operationName", ""),
-                start_us=int(s.get("startTime", 0)),
-                duration_us=int(s.get("duration", 0)),
-                error=_is_error(tags),
-                tags=tags,
-            )
-        )
-    if not spans:
-        raise BackendError("jaeger", f"trace {raw.get('traceID')} has no spans")
-    return Trace(trace_id=raw.get("traceID", spans[0].span_id), spans=spans)
+def _hex_id(raw: Any) -> str:
+    """OTLP ids are bytes: hex in OTLP/JSON, base64 in plain protobuf JSON. Always return hex."""
+    value = str(raw or "")
+    if re.fullmatch(r"[0-9a-fA-F]{16}|[0-9a-fA-F]{32}", value):
+        return value.lower()
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        return value
+    return decoded.hex() if len(decoded) in (8, 16) else value
+
+
+def _value(v: dict[str, Any]) -> Any:
+    """An OTLP AnyValue, e.g. {"stringValue": "x"} or {"intValue": "200"}, as a Python value."""
+    if "stringValue" in v:
+        return v["stringValue"]
+    if "boolValue" in v:
+        return bool(v["boolValue"])
+    if "intValue" in v:
+        return int(v["intValue"])
+    if "doubleValue" in v:
+        return float(v["doubleValue"])
+    return json.dumps(v)  # arrays, maps, bytes: kept as text
+
+
+def _attributes(items: list[dict[str, Any]] | None) -> dict[str, Any]:
+    return {a["key"]: _value(a.get("value") or {}) for a in items or [] if "key" in a}
+
+
+def _enum(raw: Any, names: dict[int, str], prefix: str) -> int:
+    """Enum fields arrive as numbers (OTLP/JSON) or names like "SPAN_KIND_CLIENT"."""
+    if isinstance(raw, int):
+        return raw
+    text = str(raw or "").upper()
+    for number, name in names.items():
+        if text in (str(number), f"{prefix}{name.upper()}"):
+            return number
+    return 0
+
+
+def _span(raw: dict[str, Any], service: str) -> tuple[str, Span]:
+    attrs = _attributes(raw.get("attributes"))
+    status = raw.get("status") or {}
+    code = _enum(status.get("code"), {1: "ok", 2: "error"}, "STATUS_CODE_")
+    kind = SPAN_KINDS.get(_enum(raw.get("kind"), SPAN_KINDS, "SPAN_KIND_"), "")
+    # The tools read these keys; keep their names from the Jaeger span model.
+    tags = {**attrs, "span.kind": kind}
+    if code == STATUS_ERROR:
+        tags["otel.status_code"] = "ERROR"
+    if status.get("message"):
+        tags["otel.status_description"] = status["message"]
+    start_ns, end_ns = int(raw.get("startTimeUnixNano") or 0), int(raw.get("endTimeUnixNano") or 0)
+    parent = _hex_id(raw.get("parentSpanId")) or None
+    span = Span(
+        span_id=_hex_id(raw.get("spanId")),
+        parent_id=parent,
+        service=service,
+        operation=raw.get("name", ""),
+        start_us=start_ns // 1000,
+        duration_us=max(0, end_ns - start_ns) // 1000,
+        error=code == STATUS_ERROR or attrs.get("error") in (True, "true"),
+        tags=tags,
+    )
+    return _hex_id(raw.get("traceId")), span
+
+
+def parse_traces(result: dict[str, Any] | None) -> list[Trace]:
+    """TracesData -> one Trace per traceId, in the order they first appear."""
+    by_trace: dict[str, list[Span]] = {}
+    for rs in (result or {}).get("resourceSpans") or []:
+        service = _attributes((rs.get("resource") or {}).get("attributes")).get("service.name", "unknown")
+        for ss in rs.get("scopeSpans") or []:
+            for raw in ss.get("spans") or []:
+                trace_id, span = _span(raw, str(service))
+                by_trace.setdefault(trace_id, []).append(span)
+    return [Trace(trace_id=tid, spans=spans) for tid, spans in by_trace.items() if spans]
+
+
+def _rfc3339(unix_s: float) -> str:
+    return datetime.fromtimestamp(unix_s, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 class JaegerClient(HTTPBackend):
-    """Jaeger query API (the JSON API the Jaeger UI uses)."""
+    """Jaeger query API v3 (/api/v3/*: stable, OTLP JSON over HTTP).
+
+    Not the /api/* JSON the Jaeger UI used to call: that API was internal and undocumented,
+    and Jaeger 2.23 no longer serves it (docs/failure-log.md, 2026-12-12).
+    """
 
     name = "jaeger"
     ready_path = "/"
 
     def services(self) -> list[str]:
-        return sorted(self._get_json("/api/services").get("data") or [])
+        return sorted(self._get_json("/api/v3/services").get("services") or [])
 
     def find_traces(
         self,
@@ -114,22 +186,25 @@ class JaegerClient(HTTPBackend):
         errors_only: bool = False,
         min_duration_ms: float | None = None,
     ) -> list[Trace]:
+        # v3 GET has no tag filter, so errors are filtered here; look at more traces to find them.
+        depth = min(limit * 5, 500) if errors_only else limit
         params: dict[str, Any] = {
-            "service": service,
-            "start": time_range.start_us,
-            "end": time_range.end_us,
-            "limit": limit,
+            "query.serviceName": service,
+            "query.startTimeMin": _rfc3339(time_range.start),
+            "query.startTimeMax": _rfc3339(time_range.end),
+            "query.searchDepth": depth,
         }
-        if errors_only:
-            params["tags"] = json.dumps({"error": "true"})
         if min_duration_ms is not None:
-            params["minDuration"] = f"{min_duration_ms}ms"
-        body = self._get_json("/api/traces", params)
-        return [parse_trace(raw) for raw in body.get("data") or [] if raw.get("spans")]
+            params["query.durationMin"] = f"{min_duration_ms / 1000:.3f}s"
+        body = self._get_json("/api/v3/traces", params, none_on_404=True)  # 404 = nothing matched
+        traces = parse_traces((body or {}).get("result"))
+        if errors_only:
+            traces = [t for t in traces if t.has_error]
+        return traces[:limit]
 
     def get_trace(self, trace_id: str) -> Trace:
-        body = self._get_json(f"/api/traces/{trace_id}")
-        data = body.get("data") or []
-        if not data:
+        body = self._get_json(f"/api/v3/traces/{trace_id}", none_on_404=True)
+        traces = parse_traces((body or {}).get("result"))
+        if not traces:
             raise BackendError(self.name, f"trace {trace_id} not found")
-        return parse_trace(data[0])
+        return traces[0]

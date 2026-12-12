@@ -24,7 +24,9 @@ class HTTPBackend:
         self.base_url = base_url.rstrip("/")
         self._client = client or httpx.Client(timeout=timeout_s)
 
-    def _get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
+    def _get_json(self, path: str, params: dict[str, Any] | None = None, none_on_404: bool = False) -> Any:
+        """GET path and parse JSON. With none_on_404, a 404 returns None instead of raising
+        (some APIs, like Jaeger's v3 search, answer 404 when nothing matched)."""
         url = f"{self.base_url}{path}"
         try:
             response = self._client.get(url, params=params)
@@ -32,6 +34,8 @@ class HTTPBackend:
             raise BackendError(
                 self.name, f"cannot reach {url} ({exc.__class__.__name__}); is `make forward` running?"
             ) from exc
+        if response.status_code == 404 and none_on_404:
+            return None
         if response.status_code >= 400:
             raise BackendError(self.name, f"HTTP {response.status_code} from {path}: {response.text[:300]}")
         try:

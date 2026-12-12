@@ -311,7 +311,7 @@ Each entry says: **What** it is, **Why** it exists and lives there, **Look at** 
 #### `incidentpilot/backends/` — `base.py`, `prometheus.py`, `loki.py`, `jaeger.py`, `alertmanager.py`, `__init__.py`
 - **What:** thin HTTP clients. `base.py` has `HTTPBackend` (httpx client, `_get_json`, `ready()`) and `BackendError`. Each client returns plain Python objects: Prometheus `Series`/`Sample`, Loki `LogLine`, Jaeger `Span`/`Trace` (with `tree()` and error detection), Alertmanager `Alert`.
 - **Why (D7):** clients first, tools later. Keeping raw HTTP separate from agent-facing tools means the tools (Phase 3) only deal with formatting and budgets, and each layer is testable with mocked HTTP (`respx`).
-- **Look at:** `PrometheusClient.instant` vs `range`; `parse_trace` and how a span's parent is found; how errors become `BackendError` with a readable message.
+- **Look at:** `PrometheusClient.instant` vs `range`; `parse_traces` (Jaeger API v3 returns OTLP JSON: spans grouped by service, then regrouped by trace id) and how a span's parent is found; how errors become `BackendError` with a readable message.
 
 #### `scripts/verify_stack.py` (206 lines) and `tests/test_verify_stack.py` (85 lines)
 - **What:** the Phase 1 exit check. Prints PASS/WARN/FAIL for: backends ready, traffic flowing, an error-rate series per service, logs per service, at least one complete trace, rules and alerts loaded.
