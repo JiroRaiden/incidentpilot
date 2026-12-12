@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from incidentpilot.agents.common import quota_exhausted  # noqa: E402
 from incidentpilot.agents import (  # noqa: E402
     Incident,
     run_multi_agent,
@@ -155,6 +156,10 @@ def cmd_diagnose(args) -> int:
             if result.diagnosis:
                 set_attributes(span, {"predicted": result.diagnosis.root_cause_service,
                                       "status": result.diagnosis.status})
+        if quota_exhausted(result.error):
+            print(f"=== {name}: stopped, Gemini daily quota exhausted. Later systems would fail the same way.\n"
+                  f"    {result.error[:300]}")
+            return 1
         print(f"=== {name}: {result.stop_reason}, {len(result.tool_calls)} tool calls, "
               f"{result.input_tokens}+{result.output_tokens} tokens, {result.wall_s:.0f}s")
         for call in result.tool_calls:
@@ -173,7 +178,16 @@ def cmd_diagnose(args) -> int:
             print(f"  problems: {result.problems} {result.error or ''}")
         if tid and tracing not in ("none",):
             print(f"  trace: {settings.jaeger_url}/trace/{tid}")
-        proposal = propose(d, model) if name != "p0" else None
+        proposal = None
+        if name != "p0":
+            try:
+                proposal = propose(d, model)
+            except Exception as exc:  # the diagnosis above is still valid; report and go on
+                message = f"{exc.__class__.__name__}: {exc}"
+                print(f"  proposal: failed ({message[:200]})")
+                if quota_exhausted(message):
+                    print("  stopped: Gemini daily quota exhausted. Later systems would fail the same way.")
+                    return 1
         if proposal:
             print(f"  proposal: {proposal.action.describe()}"
                   + (f"  (model asked for {proposal.raw}, refused: {proposal.rejected})" if proposal.rejected else ""))

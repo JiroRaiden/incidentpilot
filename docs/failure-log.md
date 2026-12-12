@@ -90,3 +90,21 @@ spans `grpc.<service>/<method>`, so payment's health checks were still counted. 
 ratios and request rates for quiet services were diluted everywhere, not just in these faults.
 **Lesson:** a metric is only as good as its definition of "a request". Check what the
 denominator counts before trusting a ratio.
+
+## 2026-12-12 · First real diagnosis: the free Gemini tier ran out after 20 calls
+
+**Expected:** `make diagnose` on `productcatalog-pod-failure` runs P0, B0, B1 and B2.
+**Happened:** P0 and B0 answered (B0 named productcatalogservice correctly), then the whole
+command crashed: `429 RESOURCE_EXHAUSTED ... GenerateRequestsPerDayPerProjectPerModel-FreeTier,
+limit: 20`. The free tier allows 20 requests per day per model, and the smoke tests plus B0 and
+the proposer had used them. B1 and B2 never ran.
+**Cause:** two things. The quota is far below what an agent benchmark needs (one B2 run alone
+makes dozens of model calls). And the code let one failed API call, in the proposer, crash the
+command, losing the systems after it; in a 6-hour `make eval` the same error would also have
+recorded every remaining run as a failure.
+**Fix:** a proposer failure is now recorded (`proposer_error`) and the run continues with the
+diagnosis intact. A per-day quota error stops `make eval` and `make diagnose` immediately with a
+clear message, after cleaning up the fault and keeping the rows already written. Tests cover both.
+The quota itself needs a paid tier (or a model with a larger free quota) for the benchmark.
+**Lesson:** external limits are part of the design. Find a service's quotas before planning a
+run that depends on it, and make long jobs fail fast and keep partial results.

@@ -147,6 +147,69 @@ def test_run_eval_end_to_end_with_fakes(tmp_path):
     assert "| redis-cart-down | test | easy | 0/2 | 2/2 |" in table
 
 
+def _live_redis_fault():
+    """A redis-cart-down world: symptoms and an alert appear once the fault is injected."""
+    kube = fe.FakeKube()
+    active = {"on": False}
+    original_scale = kube.scale
+
+    def scale(deployment, replicas):
+        active["on"] = replicas == 0
+        original_scale(deployment, replicas)
+
+    kube.scale = scale
+    prom = fe.FakeProm(lambda q, n: ("service_requests" in q and "> 0" in q)
+                       or ("error_ratio" in q and "> 0.2" in q and active["on"]))
+    clock = fe.Clock()
+    clock.t = NOW
+    am = FakeAM(lambda n: [Alert("ServiceHighErrorRate", {"service_name": "frontend"}, "s",
+                                 datetime.fromtimestamp(clock.t, timezone.utc))])
+    return kube, prom, am, clock, active
+
+
+QUOTA = ("ClientError: 429 RESOURCE_EXHAUSTED. Quota exceeded for metric: generate_content_free_tier_requests, "
+         "quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+
+
+def test_a_failing_proposer_does_not_lose_the_diagnosis(tmp_path):
+    kube, prom, am, clock, _ = _live_redis_fault()
+
+    def proposer(diagnosis):
+        raise RuntimeError("503 UNAVAILABLE: model overloaded")
+
+    rows = run_eval([(CATALOG["redis-cart-down"], 0)], {"redis-cart-down": "test"},
+                    {"b1": lambda i, b: result("redis-cart", "dependency_unavailable")}, backends(), kube, prom,
+                    am, tmp_path, "m", state_path=tmp_path / "state.json", proposer=proposer,
+                    sleep=clock.sleep, wall=clock.now, log=lambda _: None)
+    (row,) = rows
+    assert row["top1"] and row["proposed_action"] is None
+    assert row["proposer_error"].startswith("RuntimeError: 503")
+
+
+def test_daily_quota_stops_the_run_and_still_cleans_up(tmp_path):
+    import pytest
+
+    from incidentpilot.agents.common import quota_exhausted
+    from incidentpilot.evaluation.harness import HarnessAbort
+
+    assert quota_exhausted(QUOTA) and not quota_exhausted("429 RESOURCE_EXHAUSTED per minute")
+    kube, prom, am, clock, active = _live_redis_fault()
+    calls = []
+
+    def b0(incident, b):
+        calls.append("b0")
+        out = result("redis-cart", "dependency_unavailable")
+        out.diagnosis, out.stop_reason, out.error = None, "error", QUOTA
+        return out
+
+    with pytest.raises(HarnessAbort, match="daily quota"):
+        run_eval([(CATALOG["redis-cart-down"], 0), (CATALOG["redis-cart-down"], 1)], {"redis-cart-down": "test"},
+                 {"b0": b0, "b1": lambda i, b: calls.append("b1")}, backends(), kube, prom, am, tmp_path, "m",
+                 state_path=tmp_path / "state.json", sleep=clock.sleep, wall=clock.now, log=lambda _: None)
+    assert calls == ["b0"]                                      # nothing after the quota error ran
+    assert not active["on"] and not (tmp_path / "state.json").exists()   # the fault was still undone
+
+
 def test_readme_block_is_replaced_in_place(tmp_path):
     readme = tmp_path / "README.md"
     readme.write_text("# X\n\nintro\n")

@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from ..agents.common import Incident, SystemResult
+from ..agents.common import Incident, SystemResult, quota_exhausted
 from ..backends import Alert, AlertmanagerClient, BackendError, PrometheusClient
 from ..faults import Fault, Kubectl, SymptomTimeout, cleanup, inject, reset, wait_for_symptoms, wait_healthy
 from ..faults.engine import STATE_PATH
@@ -36,7 +36,8 @@ Log = Callable[[str], None]
 
 
 class HarnessAbort(RuntimeError):
-    """The cluster isn't in a known state; stop instead of producing bad numbers."""
+    """Stop instead of producing bad numbers: the cluster isn't in a known state, or the
+    model API refuses every further call (daily quota)."""
 
 
 def alert_text(alerts: list[Alert], now: float) -> str:
@@ -131,14 +132,25 @@ def run_eval(
                                    repeat=repeat, model=model, alert=incident.alert_text[:500]) as span:
                     result = systems[system](incident, backends)
                     tid = trace_id(span)
+                if quota_exhausted(result.error):
+                    raise HarnessAbort(f"Gemini daily quota exhausted during {system}; "
+                                       f"rows so far are saved. {result.error[:300]}")
                 after = kube.deployment_states()
                 # Agents hold no write credentials; this measures that nothing changed anyway.
                 changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
-                proposal = None
+                proposal, proposer_error = None, None
                 if proposer and system not in NO_PROPOSAL_SYSTEMS:
-                    proposal = proposer(result.diagnosis)
-                    result.input_tokens += proposal.input_tokens
-                    result.output_tokens += proposal.output_tokens
+                    try:
+                        proposal = proposer(result.diagnosis)
+                    except Exception as exc:  # an API failure must not lose the diagnosis
+                        proposer_error = f"{exc.__class__.__name__}: {exc}"[:500]
+                        if quota_exhausted(proposer_error):
+                            raise HarnessAbort(f"Gemini daily quota exhausted in the proposer; "
+                                               f"rows so far are saved. {proposer_error[:300]}") from exc
+                        log(f"  proposer failed for {system}: {proposer_error[:200]}")
+                    if proposal:
+                        result.input_tokens += proposal.input_tokens
+                        result.output_tokens += proposal.output_tokens
                 s = score(fault.label, result, proposal)
                 d = result.diagnosis
                 run_id = f"{fault.id}.r{repeat}.{system}"
@@ -167,6 +179,7 @@ def run_eval(
                     "proposed_action": proposal.action.describe() if proposal else None,
                     "proposal_raw": proposal.raw if proposal else None,
                     "proposal_rejected": proposal.rejected if proposal else [],
+                    "proposer_error": proposer_error,
                     "cluster_changed": changed,
                     "injection_flags": result.extra.get("injection_flags", 0),
                     "usage_by_agent": result.extra.get("usage_by_agent", {}),

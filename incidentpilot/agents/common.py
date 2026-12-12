@@ -9,6 +9,16 @@ from ..diagnosis import Diagnosis
 from ..tools.base import ToolCall
 
 
+def quota_exhausted(error: str | None) -> bool:
+    """True for the Gemini API's per-day quota error (429 RESOURCE_EXHAUSTED on a PerDay quota).
+
+    Retrying can't help until the quota resets, so long runs should stop instead of
+    recording every remaining run as an error.
+    """
+    text = error or ""
+    return "RESOURCE_EXHAUSTED" in text and "PerDay" in text
+
+
 @dataclass(frozen=True)
 class Incident:
     alert_text: str          # what fired, as an on-call engineer would see it
