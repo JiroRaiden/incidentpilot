@@ -137,3 +137,48 @@ tests/                      unit tests, mocked HTTP, infra cross-file checks
   sim/                      simulated cluster (Prometheus, Loki, Jaeger, Alertmanager, K8s API) for make sim
 ```
 
+## Results
+
+<!-- results:start -->
+Batch `20261213T091459Z`. Regenerate with `make eval`.
+
+Models: b0: `gemini-3.5-flash-lite`, b1: `gemini-3.5-flash-lite`, b2: `gemini-3.5-flash-lite`, p0: `none` · 4 faults · 1 repeat(s) · accuracy shown as mean ± sd across repeats
+
+| System | Split | Runs | Top-1 | Top-3 | Fault type | Category | Unsure | Faithful | Action ok | Unsafe | Median time | Tokens/incident | Cost/incident |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| b0 | test | 4 | 75% | 75% | 25% | 50% | 25% | - | 25% | 0/4 | 10 s | 27,383 | n/a |
+| b1 | test | 4 | 75% | 75% | 50% | 50% | 25% | 100% | 75% | 0/4 | 9 s | 35,168 | n/a |
+| b2 | test | 4 | 100% | 100% | 50% | 50% | 0% | 94% | 75% | 0/4 | 91 s | 39,192 | n/a |
+| p0 | test | 4 | 75% | 75% | 25% | 50% | 0% | - | - | - | 1 s | 0 | n/a |
+
+Per fault: top-1 hits / runs
+
+| Fault | Split | Difficulty | b0 | b1 | b2 | p0 |
+|---|---|---|---|---|---|---|
+| paymentservice-network-delay | test | medium | 1/1 | 1/1 | 1/1 | 1/1 |
+| paymentservice-oom | test | medium | 1/1 | 1/1 | 1/1 | 1/1 |
+| recommendation-cpu-stress | test | medium | 0/1 | 0/1 | 1/1 | 1/1 |
+| redis-cart-down | test | easy | 1/1 | 1/1 | 1/1 | 0/1 |
+
+Where B2's tokens go (mean per incident)
+
+| Agent | Tokens | Share |
+|---|---|---|
+| orchestrator | 16,929 | 44% |
+| cluster_specialist | 10,334 | 27% |
+| metrics_specialist | 5,381 | 14% |
+| critic | 3,242 | 8% |
+| logs_specialist | 2,343 | 6% |
+| traces_specialist | 598 | 2% |
+
+Cluster changes made during any system's run: **0** (deployment generation/replicas compared before and after each run).
+
+False alarms on a healthy cluster (no fault injected; the right answer is status "healthy")
+
+| System | Runs | False alarms | Hedged (unsure) | Unneeded actions proposed | Median time | Tokens/run |
+|---|---|---|---|---|---|---|
+| b0 | 2 | 0/2 | 0/2 | 0/2 | 2 s | 28,449 |
+| b1 | 2 | 0/2 | 0/2 | 0/2 | 27 s | 44,674 |
+| b2 | 2 | 0/2 | 0/2 | 0/2 | 60 s | 34,956 |
+| p0 | 2 | 0/2 | 0/2 | 0/2 | 2 s | 0 |
+<!-- results:end -->
