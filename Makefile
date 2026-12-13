@@ -5,7 +5,7 @@ CLUSTER := incidentpilot
 .DEFAULT_GOAL := help
 .PHONY: help venv prereqs gemini-smoke cluster cluster-down app forward forward-stop status verify \
 	validate sim faults health fault-run faults-check fault-inject fault-clean reset \
-	reader executor-kubeconfig rbac-check proposals approve execute serve demo gke-up gke-down diagnose eval eval-smoke eval-controls report ablations analyze test lint
+	reader executor-kubeconfig rbac-check proposals approve execute serve demo gke-up gke-down diagnose eval eval-smoke eval-controls report history ablations analyze test lint
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -80,6 +80,7 @@ REPEATS ?= 3
 SPLIT ?= all
 SYSTEMS ?= p0,b0,b1,b2
 CONTROLS ?= 2
+REPEAT_START ?= 0
 SMOKE_FAULT ?= productcatalog-pod-failure
 
 reader: ## Refresh the read-only agent kubeconfig (token lasts 24 h)
@@ -95,7 +96,8 @@ diagnose: ## Run the systems against the current incident (after make fault-inje
 	$(PY) eval/harness.py diagnose --systems $(SYSTEMS)
 
 eval: ## Full benchmark, P0+B0+B1+B2 (15 faults x REPEATS, ~6 h) + results table into README
-	$(PY) eval/harness.py run --split $(SPLIT) --repeats $(REPEATS) --systems $(SYSTEMS) --controls $(CONTROLS)
+	$(PY) eval/harness.py run --split $(SPLIT) --repeats $(REPEATS) --repeat-start $(REPEAT_START) \
+		--systems $(SYSTEMS) --controls $(CONTROLS)
 	$(PY) eval/report.py --readme
 
 eval-smoke: ## One dev fault, one repeat, all SYSTEMS: checks the whole pipeline (~8 min)
@@ -106,8 +108,12 @@ eval-controls: ## No-fault controls only: does any system invent an incident on 
 	$(PY) eval/harness.py run --faults none --controls $(or $(N),3) --systems $(SYSTEMS)
 	$(PY) eval/report.py
 
-report: ## Print the table for the latest batch
-	$(PY) eval/report.py
+report: ## Table for the latest batch, or BATCHES="a b" merged; README=1 also writes it into README.md
+	$(PY) eval/report.py $(if $(BATCHES),--batch $(BATCHES)) $(if $(README),--readme)
+
+history: ## Add a version's row to docs/benchmark-history.md: make history BATCHES="a b" NOTE="what changed"
+	@test -n "$(BATCHES)" || (echo 'set BATCHES="<batch> ..." (all batches of one version)'; exit 1)
+	$(PY) eval/report.py --batch $(BATCHES) --history "$(NOTE)" $(if $(TAG),--tag $(TAG))
 
 ablations: ## B2 vs B2 without critic vs B2 without pre-filter, same incidents (~6 h)
 	$(PY) eval/harness.py run --split $(SPLIT) --repeats $(REPEATS) --systems b2,b2-nocritic,b2-noprefilter

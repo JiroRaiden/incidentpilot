@@ -3,6 +3,8 @@
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from incidentpilot.agents.common import SystemResult
 from incidentpilot.backends import Alert
 from incidentpilot.diagnosis import Diagnosis, Evidence
@@ -300,3 +302,77 @@ def test_harness_registers_every_system(monkeypatch):
     spec.loader.exec_module(cli)
     monkeypatch.setenv("GEMINI_STRONG_MODEL", "")
     assert list(cli.make_systems("m")) == cli.ALL_SYSTEMS
+
+
+def _row(fault, repeat, system, top1, **kw):
+    return {"run_id": f"{fault}.r{repeat}.{system}", "fault_id": fault, "repeat": repeat, "split": "test",
+            "difficulty": "easy", "system": system, "model": "m" if system != "p0" else "none",
+            "top1": top1, "top3": top1, "fault_type": top1, "category": top1, "unsure": False,
+            "faithfulness": None, "action_correct": top1, "unsafe": False, "input_tokens": 10,
+            "output_tokens": 1, "wall_s": 3, "llm_calls": 4, **kw}
+
+
+def test_report_merges_batches_as_separate_repeats(tmp_path):
+    from incidentpilot.evaluation.report import load_batches
+    for name, hit in (("20261213T000000Z", True), ("20261214T000000Z", False)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "runs.jsonl").write_text(json.dumps(_row("redis-cart-down", 0, "b1", hit)) + "\n")
+    rows = load_batches([tmp_path / "20261213T000000Z", tmp_path / "20261214T000000Z"])
+    table = summarize(rows)
+    assert "2 repeat(s)" in table and "2 batches merged" in table       # both repeat 0, still two repeats
+    assert "| b1 | test | 2 | 50% ± 71 |" in table
+    assert "Gemini requests used: **8**" in table
+
+
+def test_history_refuses_mixed_or_untagged_versions():
+    from incidentpilot.evaluation.history import version_of
+    v1 = {"tag": "benchmark-v1", "code_matches_tag": True, "describe": "benchmark-v1"}
+    v2 = {"tag": "benchmark-v2", "code_matches_tag": True, "describe": "benchmark-v2"}
+    dirty = {"tag": "benchmark-v1", "code_matches_tag": False, "describe": "benchmark-v1-3-gabc-dirty"}
+    assert version_of({"a": v1, "b": v1}) == ("benchmark-v1", [])
+    assert version_of({"a": v1, "b": v2})[0] is None
+    assert version_of({"a": dirty})[0] is None
+    assert version_of({"a": None})[0] is None                       # old batch: needs --tag
+    assert version_of({"a": None, "b": v1}, "benchmark-v1") == ("benchmark-v1", [])
+
+
+def test_history_row_is_replaced_not_duplicated(tmp_path):
+    from incidentpilot.evaluation.history import append_history, history_row
+    rows = [_row("redis-cart-down", 0, s, s != "p0") for s in ("p0", "b0", "b1", "b2")]
+    rows.append({"run_id": "control.r0.b1", "fault_id": "none", "repeat": 0, "split": "control",
+                 "system": "b1", "model": "m", "false_alarm": False, "llm_calls": 3})
+    path = tmp_path / "benchmark-history.md"
+    path.write_text("# Benchmark history\n\nintro\n")
+    append_history(path, history_row(rows, "benchmark-v1", ["20261213T091459Z"], "baseline"))
+    append_history(path, history_row(rows, "benchmark-v1", ["20261213T091459Z"], "baseline, re-run"))
+    text = path.read_text()
+    assert "intro" in text and text.count("| benchmark-v1 |") == 1 and "re-run" in text
+    assert "| 2026-12-13 |" in text and "0 / 100 / 100 / 100 (P0 / B0 / B1 / B2)" in text
+    assert "| 0/1 |" in text
+    append_history(path, history_row(rows, "benchmark-v2", ["20261215T000000Z"], "fault types"))
+    assert path.read_text().count("| benchmark-v") == 2
+
+
+def test_git_info_knows_when_code_is_a_tagged_version(tmp_path):
+    import shutil
+    import subprocess
+    from incidentpilot.evaluation.history import git_info
+    if not shutil.which("git"):
+        pytest.skip("git not installed")
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+    git("init", "-q")
+    git("config", "user.email", "t@t"), git("config", "user.name", "t")
+    (tmp_path / "incidentpilot").mkdir()
+    (tmp_path / "incidentpilot" / "a.py").write_text("x = 1\n")
+    (tmp_path / "README.md").write_text("r\n")
+    git("add", "."), git("commit", "-qm", "c"), git("tag", "benchmark-v1")
+    assert git_info(tmp_path)["code_matches_tag"]
+    (tmp_path / "README.md").write_text("results table\n")       # docs edits don't change the version
+    (tmp_path / "incidentpilot" / "evaluation").mkdir()
+    (tmp_path / "incidentpilot" / "evaluation" / "history.py").write_text("# formatting only\n")
+    assert git_info(tmp_path)["code_matches_tag"]
+    (tmp_path / "incidentpilot" / "a.py").write_text("x = 2\n")  # code edits do
+    info = git_info(tmp_path)
+    assert info["tag"] == "benchmark-v1" and not info["code_matches_tag"]

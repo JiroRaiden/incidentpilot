@@ -66,6 +66,28 @@ Output: `eval/results/<timestamp>/runs.jsonl` (one row per system per run) and
 exact output, the answer). `eval/results/` is git-ignored; commit the batch you
 report with `git add -f eval/results/<batch>/runs.jsonl`.
 
+## Versions, multi-day batches and the history
+
+Freeze a version before benchmarking it: `git tag benchmark-v1 && git push --tags`.
+Every batch writes `meta.json` (commit, nearest tag, and whether the code that matters
+— `incidentpilot/`, `infra/`, `faults/` — is exactly that tag; README and report edits
+don't count). The run prints `code: benchmark-v1` or `code: untagged (...)` at the top.
+
+The daily quota rarely fits 3 repeats in a day, so spread them and merge:
+
+```bash
+make eval SPLIT=test REPEATS=1 CONTROLS=2                  # day 1: repeat 0
+make eval SPLIT=test REPEATS=2 REPEAT_START=1 CONTROLS=0   # day 2: repeats 1 and 2
+make report BATCHES="20261213T091459Z 20261214T..." README=1
+make history BATCHES="20261213T091459Z 20261214T..." NOTE="baseline"
+```
+
+`REPEAT_START` gives the new repeats their own indexes, so the system order keeps
+rotating. `make history` writes one row per version into `docs/benchmark-history.md`
+and refuses batches that mix versions or ran untagged code. Batches made before
+`meta.json` existed need `TAG=benchmark-v1`. The report also prints the Gemini requests a
+batch used, to plan the next day's quota.
+
 **Token budget.** B1 makes about 10–15 model calls per incident with a growing
 context, very roughly 100k input tokens per run; B0 is one call of ~20–40k.
 A full `make eval` is millions of tokens. Check your quota first. 429s are

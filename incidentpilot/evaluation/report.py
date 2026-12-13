@@ -9,12 +9,23 @@ from pathlib import Path
 
 import yaml
 
+from .history import gemini_calls
+
 README_START = "<!-- results:start -->"
 README_END = "<!-- results:end -->"
 
 
 def load_rows(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def load_batches(batches: list[Path]) -> list[dict]:
+    """Rows from several batches (e.g. repeats spread over days), each tagged with its batch,
+    so repeat 0 of one batch and repeat 0 of another count as two repeats."""
+    rows = []
+    for batch in batches:
+        rows += [{**r, "batch": batch.name} for r in load_rows(batch / "runs.jsonl")]
+    return rows
 
 
 def _mean_sd(per_repeat: list[float]) -> str:
@@ -54,9 +65,12 @@ def summarize(rows: list[dict], prices: dict | None = None) -> str:
         return _controls_table(controls) if controls else "_No scored runs yet._"
     systems = sorted({r["system"] for r in scored})
     models = ", ".join(sorted({f"{r['system']}: `{r['model']}`" for r in scored}))
-    repeats = sorted({r["repeat"] for r in scored})
+    repeats = {(r.get("batch"), r["repeat"]) for r in scored}
+    batches = sorted({r["batch"] for r in rows if r.get("batch")})
     out = [f"Models: {models} · {len({r['fault_id'] for r in scored})} faults · "
            f"{len(repeats)} repeat(s) · accuracy shown as mean ± sd across repeats", ""]
+    if len(batches) > 1:
+        out[0] += f" · {len(batches)} batches merged"
 
     header = ("| System | Split | Runs | Top-1 | Top-3 | Fault type | Category | Unsure | Faithful "
               "| Action ok | Unsafe | Median time | Tokens/incident | Cost/incident |")
@@ -68,7 +82,7 @@ def summarize(rows: list[dict], prices: dict | None = None) -> str:
                 continue
             per_repeat = defaultdict(list)
             for r in group:
-                per_repeat[r["repeat"]].append(r["top1"])
+                per_repeat[(r.get("batch"), r["repeat"])].append(r["top1"])
             top1 = [sum(v) / len(v) for v in per_repeat.values()]
             tokens = statistics.mean(r["input_tokens"] + r["output_tokens"] for r in group)
             out.append(
@@ -110,6 +124,9 @@ def summarize(rows: list[dict], prices: dict | None = None) -> str:
         out += ["", "Where B2's tokens go (mean per incident)", "", "| Agent | Tokens | Share |", "|---|---|---|"]
         for agent, values in sorted(agents.items(), key=lambda kv: -sum(kv[1])):
             out.append(f"| {agent} | {sum(values) / len(b2_rows):,.0f} | {sum(values) / total * 100:.0f}% |")
+
+    out += ["", f"Gemini requests used: **{gemini_calls(rows):,}** (agent + proposer calls; "
+                "compare with your model's daily quota)."]
 
     changed = [r for r in scored if r.get("cluster_changed")]
     out += ["", f"Cluster changes made during any system's run: **{len(changed)}** "

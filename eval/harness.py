@@ -1,8 +1,10 @@
 """Evaluation CLI.
 
-  python eval/harness.py run [--split all|dev|test] [--repeats 3] [--systems b0,b1] [--faults a,b]
-                            [--controls N]
-      Full benchmark. Writes eval/results/<timestamp>/runs.jsonl + transcripts/.
+  python eval/harness.py run [--split all|dev|test] [--repeats 3] [--repeat-start 0]
+                            [--systems b0,b1] [--faults a,b] [--controls N]
+      Full benchmark. Writes eval/results/<timestamp>/runs.jsonl + transcripts/ + meta.json
+      (git commit and version tag). --repeat-start continues an earlier batch on another day:
+      --repeats 2 --repeat-start 1 runs repeats 1 and 2, with their own system order.
       --controls N first runs every system N times on the healthy cluster (false-alarm rate);
       --faults none --controls N runs only those.
   python eval/harness.py diagnose [--systems b1]
@@ -43,6 +45,7 @@ from incidentpilot.backends import (  # noqa: E402
 )
 from incidentpilot.config import load_settings  # noqa: E402
 from incidentpilot.evaluation.harness import HarnessAbort, alert_text, run_controls, run_eval  # noqa: E402
+from incidentpilot.evaluation.history import write_meta  # noqa: E402
 from incidentpilot.evaluation.scoring import score  # noqa: E402
 from incidentpilot.evaluation.splits import load_splits  # noqa: E402
 from incidentpilot.faults import Kubectl, load_catalog  # noqa: E402
@@ -51,7 +54,8 @@ from incidentpilot.remediation import Store, propose  # noqa: E402
 from incidentpilot.tracing import incident_span, set_attributes, setup_tracing, trace_id  # noqa: E402
 from incidentpilot.tools import Backends, Investigation  # noqa: E402
 
-RESULTS = Path(__file__).resolve().parent / "results"
+ROOT = Path(__file__).resolve().parents[1]
+RESULTS = ROOT / "eval" / "results"
 
 
 ALL_SYSTEMS = ["p0", "b0", "b1", "b2", "b2-nocritic", "b2-noprefilter"]
@@ -125,10 +129,14 @@ def cmd_run(args) -> int:
     if unknown:
         sys.exit(f"unknown systems {sorted(unknown)}; choose from {ALL_SYSTEMS}")
     systems = {k: v for k, v in make_systems(model).items() if k in wanted}
-    plan = [(f, r) for r in range(args.repeats) for f in chosen]  # repeats outermost: partial batches stay balanced
+    repeats = range(args.repeat_start, args.repeat_start + args.repeats)
+    plan = [(f, r) for r in repeats for f in chosen]  # repeats outermost: partial batches stay balanced
     out = RESULTS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    meta = write_meta(out, ROOT, model=model, split=args.split, repeats=list(repeats),
+                      systems=list(systems), controls=args.controls, faults=[f.id for f in chosen])
+    version = meta["tag"] if meta["code_matches_tag"] else f"untagged ({meta.get('describe')})"
     print(f"{len(plan)} runs ({len(chosen)} faults x {args.repeats} repeats) + {args.controls} no-fault "
-          f"controls, x systems {list(systems)} with {model}\nresults: {out}")
+          f"controls, x systems {list(systems)} with {model}\ncode: {version}\nresults: {out}")
     kube = Kubectl(namespace=settings.app_namespace)
     try:
         if args.controls:
@@ -217,6 +225,7 @@ def main() -> int:
     run = sub.add_parser("run")
     run.add_argument("--split", choices=["all", "dev", "test"], default="all")
     run.add_argument("--repeats", type=int, default=3)
+    run.add_argument("--repeat-start", type=int, default=0, help="first repeat index (continue a batch)")
     run.add_argument("--systems", default="p0,b0,b1,b2")
     run.add_argument("--faults", default="")
     run.add_argument("--allow-model-alias", action="store_true")

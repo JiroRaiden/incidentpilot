@@ -459,6 +459,10 @@ Each entry says: **What** it is, **Why** it exists and lives there, **Look at** 
 #### `incidentpilot/evaluation/report.py` (138 lines), `eval/report.py`, `eval/prices.yaml`
 - **What:** turns `runs.jsonl` into the results table (mean and spread across repeats, rates, cost from token counts and prices) and writes it between markers in the README.
 
+#### `incidentpilot/evaluation/history.py`, `docs/benchmark-history.md`
+- **What:** records which code produced each batch (`meta.json`: commit, tag, and whether the behaviour-relevant code is exactly that tag) and writes one row per tagged version into the benchmark history. `make report BATCHES="a b"` merges batches from different days into one table; `make history` refuses to mix versions.
+- **Look at:** `CODE_PATHS` (what counts as "the code": everything that changes what the systems see or how they're scored, not the report formatting) and `version_of` (the refusals). Why it matters: a v1-vs-v2 claim is only honest if each number provably belongs to one version.
+
 #### `docs/eval.md`, `tests/test_tools.py`, `tests/test_agents.py`, `tests/test_evaluation.py`, `tests/fakes.py`
 - **What:** how to run and read the evaluation; tool output tests (grouping, hop maths, diffs, redaction, budgets); B0 and B1 driven by a scripted model (no API key); scoring, splits, report and the harness loop with everything faked. `fakes.py` holds the shared in-memory stand-ins (fake Prometheus, Loki, Jaeger, Kubernetes, model).
 
