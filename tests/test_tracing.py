@@ -5,7 +5,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from incidentpilot.tracing import incident_span, set_attributes, trace_id
+from incidentpilot.tracing import incident_span, record_result, set_attributes, trace_id
 
 from .test_multi_agent import FINDINGS, call, run, submit, text
 
@@ -48,3 +48,16 @@ def test_b2_run_is_one_trace_with_nested_agent_and_tool_spans():
 
     model_calls = [s for s in spans if s.name.startswith("generate_content")]
     assert sum(s.attributes.get("gen_ai.usage.input_tokens", 0) for s in model_calls) == result.input_tokens
+
+
+def test_results_recorded_after_the_span_closed_still_land_in_the_trace():
+    EXPORTER.clear()
+    with incident_span("incident demo b1", fault="demo", system="b1") as root:
+        tid = trace_id(root)
+    record_result(root, {"top1": True, "predicted": "paymentservice"})   # after the span ended
+    spans = {s.name: s for s in EXPORTER.get_finished_spans()}
+    result = spans["incident result"]
+    assert format(result.context.trace_id, "032x") == tid
+    assert result.parent.span_id == spans["incident demo b1"].context.span_id
+    assert result.attributes["incidentpilot.top1"] is True
+

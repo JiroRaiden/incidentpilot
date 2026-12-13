@@ -26,7 +26,7 @@ from ..faults.engine import STATE_PATH
 from ..diagnosis import Diagnosis
 from ..remediation import Proposal, Store
 from ..tools import Backends
-from ..tracing import incident_span, set_attributes, trace_id
+from ..tracing import incident_span, record_result, trace_id
 from .scoring import score
 
 SystemRunner = Callable[[Incident, Backends], SystemResult]
@@ -157,7 +157,7 @@ def run_eval(
                 s = score(fault.label, result, proposal)
                 d = result.diagnosis
                 run_id = f"{fault.id}.r{repeat}.{system}"
-                set_attributes(span, {"status": d.status if d else "none",
+                record_result(span, {"status": d.status if d else "none",
                                       "predicted": d.root_cause_service if d else "", "top1": s.top1,
                                       "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
                                       "proposal": proposal.action.describe() if proposal else "",

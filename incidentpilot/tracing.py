@@ -90,6 +90,17 @@ def incident_span(name: str, **attributes: Any) -> Iterator[trace.Span]:
         yield span
 
 
+def record_result(span: trace.Span, attributes: dict[str, Any]) -> None:
+    """Attach results computed after `span` closed (score, proposal) to the same trace.
+
+    An ended span ignores new attributes ("Setting attribute on ended span"), so the outcome
+    goes on a short child span, "incident result", in the same trace.
+    """
+    parent = trace.set_span_in_context(span)
+    with tracer().start_as_current_span("incident result", context=parent) as child:
+        set_attributes(child, attributes)
+
+
 def set_attributes(span: trace.Span, attributes: dict[str, Any]) -> None:
     for key, value in attributes.items():
         if value is None:
